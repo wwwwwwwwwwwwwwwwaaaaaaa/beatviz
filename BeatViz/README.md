@@ -52,3 +52,16 @@ a phone-style 9:16 shape, which is good for vertical video too.
 * BPM comes from FL. Key is detected from the audio after a few seconds.
 * Dense mixes are hard for any audio-only note detector: expect it to be best on sparse beats
   (which suits ambient/trap). Tweak Sensitivity per track.
+
+## MIDI mode (exact notes, your own tab names)
+
+FL Studio does not let plugins read pattern names, so you type a name for each tab in the settings
+panel (menu button, bottom-right). Each tab has: a name, a **show** tick (untick to hide the tab), and
+a **MIDI channel** (1-16, or Any). Set **Source** to *MIDI only* (or leave *Auto*: it switches to MIDI
+as soon as notes arrive, and back to audio when they stop).
+
+Getting MIDI into the plugin in FL: on each instrument you want to see, open its plugin settings (the
+gear/wrench icon) -> MIDI section -> set **Output port** to a number (e.g. 1) and its MIDI **channel**
+(1, 2, 3...). Then open BeatViz's plugin settings -> MIDI section -> set **Input port** to the same number.
+Match the channel to a BeatViz tab's channel. Menus differ a bit between FL versions - if you can't find
+these, screenshot the settings window and ask.
