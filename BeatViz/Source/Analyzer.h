@@ -47,6 +47,25 @@ public:
         resetLanes();
     }
 
+    // MIDI mode: turn audio note-detection off/on and push exact notes in
+    void setDetect (bool on)
+    {
+        if (on == detect) return;
+        detect = on;
+        if (! on)
+        {
+            for (int li = 0; li < 4; ++li)
+            {
+                for (auto& a : ls[(size_t) li].active) emit (1, li, a.id, nowSec(), std::round (a.midiF), 0);
+                ls[(size_t) li].active.clear();
+                ls[(size_t) li].pending.clear();
+            }
+        }
+        else resetLanes();
+    }
+    int newNoteId() { return ++nextId; }
+    void injectEvent (int type, int lane, int id, double t, float midi, int vel) { emit (type, lane, id, t, midi, vel); }
+
     void setSensitivity (float s) { sens = juce::jlimit (0.f, 1.f, s); }
     void setSyncMs (float ms)     { syncSec = ms * 0.001; }
 
@@ -211,6 +230,7 @@ private:
 
     void processLane (Stage& st, int li, double stamp)
     {
+        if (! detect) return;
         const LaneDef& L = curPreset->lanes[(size_t) li];
         LaneState& S = ls[(size_t) li];
         const float binHz = (float) (sr / st.size);
@@ -443,6 +463,7 @@ private:
     std::array<double, 12> chroma {};
     const Preset* curPreset = nullptr;
 
+    bool detect = true;
     double sr = 44100.0;
     double syncSec = 0.0;
     float sens = 0.5f, lp = 0.f, lpCoef = 0.02f, curPeak = 0.f;

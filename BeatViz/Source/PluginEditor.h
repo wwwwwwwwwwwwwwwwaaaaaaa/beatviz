@@ -26,6 +26,8 @@ private:
     float mapY (float midi, float yTop, float yBot) const;
     double nowInput() const;
     juce::String keyText() const;
+    juce::String laneName (int i) const;
+    bool laneVisible (int i) const;
 
     BeatVizProcessor& proc;
 
@@ -43,12 +45,20 @@ private:
     bool panelOpen = false;
 
     // settings panel
-    juce::Label lTitle, lPreset, lLook, lSens, lGlow, lSync;
+    juce::Label lTitle, lPreset, lLook, lSens, lGlow, lSync, lMode;
+    std::array<juce::Label, 4> laneLbl;
+    std::array<juce::TextEditor, 4> laneEd;
+    std::array<juce::ToggleButton, 4> showBtn;
+    std::array<juce::ComboBox, 4> chBox;
+    juce::ComboBox modeBox;
+    std::vector<juce::Component*> panelComps;
     juce::TextEditor titleEd;
     juce::ComboBox presetBox, lookBox;
     juce::Slider sensS, glowS, syncS;
     juce::TextButton bgBtn { "Background image" }, cenBtn { "Centre image" }, clrBtn { "Clear images" };
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> presetAtt, lookAtt;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> presetAtt, lookAtt, modeAtt;
+    std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment>, 4> chAtt;
+    std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>, 4> showAtt;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> sensAtt, glowAtt, syncAtt;
     std::unique_ptr<juce::FileChooser> chooser;
 

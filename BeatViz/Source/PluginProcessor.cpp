@@ -1,3 +1,4 @@
+#include <cstring>
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 
@@ -26,6 +27,15 @@ juce::AudioProcessorValueTreeState::ParameterLayout BeatVizProcessor::createLayo
                                                   NormalisableRange<float> (0.2f, 2.f), 1.f));
     l.add (std::make_unique<AudioParameterFloat> (ParameterID { "sync", 1 }, "Sync (ms)",
                                                   NormalisableRange<float> (-200.f, 200.f, 1.f), 0.f));
+    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "mode", 1 }, "Source",
+                                                   StringArray { "Auto", "Audio only", "MIDI only" }, 0));
+    StringArray chans { "Any" };
+    for (int c = 1; c <= 16; ++c) chans.add (String (c));
+    for (int i = 0; i < 4; ++i)
+    {
+        l.add (std::make_unique<AudioParameterChoice> (ParameterID { "ch" + String (i), 1 }, "Tab " + String (i + 1) + " MIDI channel", chans, i + 1));
+        l.add (std::make_unique<AudioParameterBool> (ParameterID { "show" + String (i), 1 }, "Show tab " + String (i + 1), true));
+    }
     return l;
 }
 
@@ -50,9 +60,11 @@ void BeatVizProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     delayBuf.clear();
     writePos = 0;
     lastPreset = lastLook = -1;      // force re-apply in processBlock
+    std::memset (openId, 0, sizeof (openId));
+    midiHold = 0.0;
 }
 
-void BeatVizProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+void BeatVizProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     juce::ScopedNoDenormals noDenormals;
     const int n = buffer.getNumSamples();
@@ -78,6 +90,57 @@ void BeatVizProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         if (auto pos = ph->getPosition())
             if (auto bpm = pos->getBpm())
                 hostBpm.store (*bpm);
+
+    // 0) MIDI notes (exact notes from FL's piano roll, if routed to this plugin)
+    {
+        static const char* chIds[4] = { "ch0", "ch1", "ch2", "ch3" };
+        const int mode = (int) getParam ("mode");
+        int chSel[4];
+        for (int i = 0; i < 4; ++i) chSel[i] = (int) getParam (chIds[i]);
+        const double base = analyzer.nowSec();
+        bool gotNote = false;
+
+        auto laneFor = [&] (int ch)
+        {
+            for (int i = 0; i < 4; ++i) if (chSel[i] == ch) return i;
+            for (int i = 0; i < 4; ++i) if (chSel[i] == 0) return i;
+            return -1;
+        };
+        auto endNote = [&] (int ch0, int note, double t)
+        {
+            if (openId[ch0][note] != 0)
+            {
+                analyzer.injectEvent (1, openLane[ch0][note], openId[ch0][note], t, (float) note, 0);
+                openId[ch0][note] = 0;
+            }
+        };
+
+        if (mode != 1)
+            for (const auto meta : midi)
+            {
+                const auto m = meta.getMessage();
+                const double t = base + (double) meta.samplePosition / sr;
+                if (m.isNoteOn())
+                {
+                    const int ch0 = m.getChannel() - 1, note = m.getNoteNumber();
+                    const int lane = laneFor (m.getChannel());
+                    if (lane < 0) continue;
+                    endNote (ch0, note, t);
+                    const int id = analyzer.newNoteId();
+                    openId[ch0][note] = id; openLane[ch0][note] = lane;
+                    analyzer.injectEvent (0, lane, id, t, (float) note, m.getVelocity());
+                    gotNote = true;
+                }
+                else if (m.isNoteOff())
+                    endNote (m.getChannel() - 1, m.getNoteNumber(), t);
+                else if (m.isAllNotesOff() || m.isAllSoundOff())
+                    for (int c = 0; c < 16; ++c) for (int nn = 0; nn < 128; ++nn) endNote (c, nn, t);
+            }
+
+        if (gotNote) midiHold = 3.0 * sr; else midiHold = juce::jmax (0.0, midiHold - n);
+        const bool useMidi = mode == 2 || (mode == 0 && midiHold > 0.0);
+        analyzer.setDetect (! useMidi);
+    }
 
     // 1) analyse the dry input
     if ((int) mono.size() < n) mono.resize ((size_t) n);

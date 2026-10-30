@@ -17,7 +17,7 @@ public:
     bool hasEditor() const override { return true; }
 
     const juce::String getName() const override { return "BeatViz"; }
-    bool acceptsMidi() const override { return false; }
+    bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override { return 0.0; }
@@ -48,6 +48,9 @@ private:
     juce::AudioBuffer<float> delayBuf;
     std::vector<float> mono;
     int writePos = 0, delaySamples = 0, lastPreset = -1, lastLook = -1;
+    int openId[16][128] {};
+    int openLane[16][128] {};
+    double midiHold = 0.0;     // samples left in which MIDI counts as 'active' (Auto mode)
     double sr = 44100.0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BeatVizProcessor)
