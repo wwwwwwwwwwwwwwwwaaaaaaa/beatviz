@@ -90,97 +90,123 @@ BeatVizEditor::BeatVizEditor (BeatVizProcessor& p) : AudioProcessorEditor (&p), 
         parts.push_back ({ rng.nextFloat(), rng.nextFloat(), (rng.nextFloat() - 0.5f) * 0.01f,
                            -0.004f - rng.nextFloat() * 0.01f, rng.nextFloat() * 6.28f, 0.6f + rng.nextFloat() * 1.6f });
 
-    auto styleLabel = [this] (Label& l, const String& t)
+    // ---- little helpers for styling ----
+    auto label = [this] (Label& l, const String& t, bool hint = false)
     {
         l.setText (t, dontSendNotification);
-        l.setColour (Label::textColourId, Colours::white.withAlpha (0.75f));
-        l.setFont (FontOptions (12.f));
+        l.setColour (Label::textColourId, Colours::white.withAlpha (hint ? 0.55f : 0.85f));
+        l.setFont (FontOptions (hint ? 11.5f : 13.f));
+        l.setMinimumHorizontalScale (1.f);
+        l.setJustificationType (hint ? Justification::topLeft : Justification::centredLeft);
         addChildComponent (l);
     };
-    styleLabel (lTitle, "Title"); styleLabel (lPreset, "Preset"); styleLabel (lLook, "Lookahead");
-    styleLabel (lSens, "Sensitivity"); styleLabel (lGlow, "Glow"); styleLabel (lSync, "Sync (ms)");
+    auto combo = [this] (ComboBox& c)
+    {
+        c.setColour (ComboBox::backgroundColourId, Colour (0xff1a1a1f));
+        c.setColour (ComboBox::textColourId, Colours::white);
+        c.setColour (ComboBox::outlineColourId, Colours::white.withAlpha (0.18f));
+        c.setColour (ComboBox::arrowColourId, Colours::white.withAlpha (0.6f));
+        addChildComponent (c);
+    };
+    auto slider = [this] (Slider& sl)
+    {
+        sl.setSliderStyle (Slider::LinearHorizontal);
+        sl.setTextBoxStyle (Slider::TextBoxRight, false, 70, 20);
+        sl.setColour (Slider::thumbColourId, Colour (getPresets()[(size_t) presetIdx].accent));
+        sl.setColour (Slider::trackColourId, Colours::white.withAlpha (0.35f));
+        sl.setColour (Slider::backgroundColourId, Colours::white.withAlpha (0.1f));
+        sl.setColour (Slider::textBoxTextColourId, Colours::white);
+        sl.setColour (Slider::textBoxOutlineColourId, Colours::transparentBlack);
+        addChildComponent (sl);
+    };
+    auto textBox = [this] (TextEditor& t)
+    {
+        t.setColour (TextEditor::backgroundColourId, Colour (0xff1a1a1f));
+        t.setColour (TextEditor::textColourId, Colours::white);
+        t.setColour (TextEditor::outlineColourId, Colours::white.withAlpha (0.18f));
+        t.setIndents (6, 4);
+        addChildComponent (t);
+    };
 
+    // ---- page buttons ----
+    const char* pageNames[3] = { "Tabs", "Notes", "Look" };
+    for (size_t i = 0; i < 3; ++i)
+    {
+        pageBtn[i].setButtonText (pageNames[i]);
+        pageBtn[i].setClickingTogglesState (true);
+        pageBtn[i].setRadioGroupId (4711);
+        pageBtn[i].setColour (TextButton::buttonColourId, Colour (0xff1a1a1f));
+        pageBtn[i].setColour (TextButton::buttonOnColourId, Colour (getPresets()[(size_t) presetIdx].accent).withAlpha (0.55f));
+        pageBtn[i].setColour (TextButton::textColourOffId, Colours::white.withAlpha (0.7f));
+        pageBtn[i].setColour (TextButton::textColourOnId, Colours::white);
+        pageBtn[i].onClick = [this, i] { setPage ((int) i); };
+        addChildComponent (pageBtn[i]);
+    }
+    pageBtn[0].setToggleState (true, dontSendNotification);
+
+    // ---- page 0: Tabs ----
+    label (hintTabs, "FL doesn't tell plugins your pattern names, so type your own below. "
+                     "A tab shows the notes whose colour matches its MIDI channel (note colour 1 = channel 1, colour 2 = channel 2...). "
+                     "Untick \"show\" to hide a tab.", true);
+    label (lColName, "Name"); label (lColShow, "Show"); label (lColCh, "MIDI channel");
+    StringArray chans { "Any" };
+    for (int c = 1; c <= 16; ++c) chans.add (String (c));
+    for (size_t i = 0; i < 4; ++i)
+    {
+        label (laneLbl[i], "Tab " + String ((int) i + 1));
+        laneEd[i].setText (laneName ((int) i), dontSendNotification);
+        textBox (laneEd[i]);
+        laneEd[i].onTextChange = [this, i] { proc.apvts.state.setProperty ("laneName" + String ((int) i), laneEd[i].getText(), nullptr); };
+        showBtn[i].setButtonText ("");
+        addChildComponent (showBtn[i]);
+        chBox[i].addItemList (chans, 1);
+        combo (chBox[i]);
+        chAtt[i]   = std::make_unique<AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, "ch" + String ((int) i), chBox[i]);
+        showAtt[i] = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, "show" + String ((int) i), showBtn[i]);
+    }
+    pageComps[0] = { &hintTabs, &lColName, &lColShow, &lColCh };
+    for (size_t i = 0; i < 4; ++i) { pageComps[0].push_back (&laneLbl[i]); pageComps[0].push_back (&laneEd[i]); pageComps[0].push_back (&showBtn[i]); pageComps[0].push_back (&chBox[i]); }
+
+    // ---- page 1: Notes ----
+    label (hintNotes, "Click a tab at the top of the visualiser to choose it, then place its notes here. "
+                      "Notes never move by themselves: the lowest note sits at the bottom and the highest at the top.", true);
+    label (lEditing, ""); label (lLo, "Lowest note"); label (lSpan, "Height (semitones)");
+    label (lUp, "Move up / down"); label (lSpread, "Spread out");
+    slider (loS); slider (spanS); slider (upS); slider (spreadS);
+    upAtt     = std::make_unique<AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, "noteY", upS);
+    spreadAtt = std::make_unique<AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, "noteSpread", spreadS);
+    upS.textFromValueFunction     = [] (double v) { return String (roundToInt (-v * 100.0)) + " %"; };
+    spreadS.textFromValueFunction = [] (double v) { return String (v, 1) + "x"; };
+    upS.updateText(); spreadS.updateText();
+    pageComps[1] = { &hintNotes, &lEditing, &lLo, &loS, &lSpan, &spanS, &lUp, &upS, &lSpread, &spreadS };
+
+    // ---- page 2: Look ----
+    label (lTitle, "Title"); label (lPreset, "Style"); label (lGlow, "Glow"); label (lDir, "Notes scroll");
+    dirBox.addItemList (StringArray { "Left to right", "Right to left" }, 1);
+    combo (dirBox);
+    dirAtt = std::make_unique<AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, "dir", dirBox);
     titleEd.setText (proc.apvts.state.getProperty ("title", "untitled").toString(), dontSendNotification);
-    titleEd.setColour (TextEditor::backgroundColourId, Colour (0xff1a1a1f));
-    titleEd.setColour (TextEditor::textColourId, Colours::white);
-    titleEd.setColour (TextEditor::outlineColourId, Colours::white.withAlpha (0.15f));
+    textBox (titleEd);
     titleEd.onTextChange = [this] { proc.apvts.state.setProperty ("title", titleEd.getText(), nullptr); };
-    addChildComponent (titleEd);
-
     for (auto& pr : getPresets()) presetBox.addItem (pr.name, presetBox.getNumItems() + 1);
-    lookBox.addItemList (StringArray { "Off", "0.5 s", "1 s", "2 s", "3 s" }, 1);
-    for (auto* cb : { &presetBox, &lookBox })
-    {
-        cb->setColour (ComboBox::backgroundColourId, Colour (0xff1a1a1f));
-        cb->setColour (ComboBox::textColourId, Colours::white);
-        cb->setColour (ComboBox::outlineColourId, Colours::white.withAlpha (0.15f));
-        cb->setColour (ComboBox::arrowColourId, Colours::white.withAlpha (0.6f));
-        addChildComponent (*cb);
-    }
-    for (auto* sl : { &sensS, &glowS, &syncS })
-    {
-        sl->setSliderStyle (Slider::LinearHorizontal);
-        sl->setTextBoxStyle (Slider::TextBoxRight, false, 48, 18);
-        sl->setColour (Slider::thumbColourId, Colour (getPresets()[(size_t) presetIdx].accent));
-        sl->setColour (Slider::trackColourId, Colours::white.withAlpha (0.35f));
-        sl->setColour (Slider::backgroundColourId, Colours::white.withAlpha (0.1f));
-        sl->setColour (Slider::textBoxTextColourId, Colours::white);
-        sl->setColour (Slider::textBoxOutlineColourId, Colours::transparentBlack);
-        addChildComponent (*sl);
-    }
+    combo (presetBox);
+    slider (glowS);
+    presetAtt = std::make_unique<AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, "preset", presetBox);
+    glowAtt   = std::make_unique<AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, "glow", glowS);
+    glowS.textFromValueFunction = [] (double v) { return String (v, 1) + "x"; };
+    glowS.updateText();
     for (auto* b : { &bgBtn, &cenBtn, &clrBtn })
     {
         b->setColour (TextButton::buttonColourId, Colour (0xff1a1a1f));
         b->setColour (TextButton::textColourOffId, Colours::white);
         addChildComponent (*b);
     }
-
-    styleLabel (lMode, "Source");
-    modeBox.addItemList (StringArray { "Auto", "Audio only", "MIDI only" }, 1);
-    StringArray chans { "Any" };
-    for (int c = 1; c <= 16; ++c) chans.add (String (c));
-    for (size_t i = 0; i < 4; ++i)
-    {
-        styleLabel (laneLbl[i], "Tab " + String ((int) i + 1));
-        laneEd[i].setText (laneName ((int) i), dontSendNotification);
-        laneEd[i].setColour (TextEditor::backgroundColourId, Colour (0xff1a1a1f));
-        laneEd[i].setColour (TextEditor::textColourId, Colours::white);
-        laneEd[i].setColour (TextEditor::outlineColourId, Colours::white.withAlpha (0.15f));
-        laneEd[i].onTextChange = [this, i]
-        {
-            proc.apvts.state.setProperty ("laneName" + String ((int) i), laneEd[i].getText(), nullptr);
-        };
-        showBtn[i].setButtonText ("show");
-        showBtn[i].setColour (ToggleButton::textColourId, Colours::white.withAlpha (0.8f));
-        chBox[i].addItemList (chans, 1);
-        chBox[i].setColour (ComboBox::backgroundColourId, Colour (0xff1a1a1f));
-        chBox[i].setColour (ComboBox::textColourId, Colours::white);
-        chBox[i].setColour (ComboBox::outlineColourId, Colours::white.withAlpha (0.15f));
-        chBox[i].setColour (ComboBox::arrowColourId, Colours::white.withAlpha (0.6f));
-        addChildComponent (laneEd[i]); addChildComponent (showBtn[i]); addChildComponent (chBox[i]);
-        chAtt[i]   = std::make_unique<AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, "ch" + String ((int) i), chBox[i]);
-        showAtt[i] = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, "show" + String ((int) i), showBtn[i]);
-    }
-    modeBox.setColour (ComboBox::backgroundColourId, Colour (0xff1a1a1f));
-    modeBox.setColour (ComboBox::textColourId, Colours::white);
-    modeBox.setColour (ComboBox::outlineColourId, Colours::white.withAlpha (0.15f));
-    modeBox.setColour (ComboBox::arrowColourId, Colours::white.withAlpha (0.6f));
-    addChildComponent (modeBox);
-    modeAtt = std::make_unique<AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, "mode", modeBox);
-
-    panelComps = { &lTitle, &lPreset, &lLook, &lSens, &lGlow, &lSync, &lMode, &titleEd, &presetBox, &lookBox, &sensS, &glowS,
-                   &syncS, &modeBox, &bgBtn, &cenBtn, &clrBtn };
-    for (size_t i = 0; i < 4; ++i) { panelComps.push_back (&laneLbl[i]); panelComps.push_back (&laneEd[i]); panelComps.push_back (&showBtn[i]); panelComps.push_back (&chBox[i]); }
-
-    presetAtt = std::make_unique<AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, "preset", presetBox);
-    lookAtt   = std::make_unique<AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, "look", lookBox);
-    sensAtt   = std::make_unique<AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, "sens", sensS);
-    glowAtt   = std::make_unique<AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, "glow", glowS);
-    syncAtt   = std::make_unique<AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, "sync", syncS);
+    label (hintLook, "Pictures are saved inside your FL project. Changing the style resets tab names and note positions to that style's defaults.", true);
+    pageComps[2] = { &lTitle, &titleEd, &lPreset, &presetBox, &lGlow, &glowS, &lDir, &dirBox, &bgBtn, &cenBtn, &clrBtn, &hintLook };
 
     auto pick = [this] (bool background)
     {
-        chooser = std::make_unique<FileChooser> ("Pick an image", File(), "*.png;*.jpg;*.jpeg");
+        chooser = std::make_unique<FileChooser> ("Pick a picture", File(), "*.png;*.jpg;*.jpeg");
         chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles,
                               [this, background] (const FileChooser& fc)
                               {
@@ -200,6 +226,7 @@ BeatVizEditor::BeatVizEditor (BeatVizProcessor& p) : AudioProcessorEditor (&p), 
     if (File f (proc.apvts.state.getProperty ("bgPath").toString()); f.existsAsFile()) loadBackground (f);
     if (File f (proc.apvts.state.getProperty ("centrePath").toString()); f.existsAsFile()) loadCentre (f);
 
+    attachNoteSliders();
     startTimerHz (60);
 }
 
@@ -224,49 +251,135 @@ void BeatVizEditor::loadCentre (const File& f)
 
 void BeatVizEditor::applyPresetDefaults()
 {
-    if (auto* p = proc.apvts.getParameter ("sens"))
-        p->setValueNotifyingHost (p->convertTo0to1 (getPresets()[(size_t) presetIdx].defaultSens));
-    for (auto* sl : { &sensS, &glowS, &syncS })
-        sl->setColour (Slider::thumbColourId, Colour (getPresets()[(size_t) presetIdx].accent));
+    const auto& P = getPresets()[(size_t) presetIdx];
+    for (int i = 0; i < 4; ++i)
+    {
+        if (auto* lo = proc.apvts.getParameter ("lo" + String (i)))
+            lo->setValueNotifyingHost (lo->convertTo0to1 ((float) P.pitchLo[(size_t) i]));
+        if (auto* sp = proc.apvts.getParameter ("span" + String (i)))
+            sp->setValueNotifyingHost (sp->convertTo0to1 ((float) P.pitchSpan[(size_t) i]));
+    }
+    for (auto* sl : { &loS, &spanS, &upS, &spreadS, &glowS })
+        sl->setColour (Slider::thumbColourId, Colour (P.accent));
+    for (auto& b : pageBtn)
+        b.setColour (TextButton::buttonOnColourId, Colour (P.accent).withAlpha (0.55f));
+}
+
+void BeatVizEditor::attachNoteSliders()
+{
+    loAtt.reset(); spanAtt.reset();
+    loAtt   = std::make_unique<AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, "lo" + String (selLane), loS);
+    spanAtt = std::make_unique<AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, "span" + String (selLane), spanS);
+    loS.textFromValueFunction   = [] (double v) { return noteNameOf ((int) v); };
+    spanS.textFromValueFunction = [] (double v) { return String ((int) v) + " (" + String (v / 12.0, 1) + " oct)"; };
+    loS.updateText(); spanS.updateText();
+    attachedLane = selLane;
+}
+
+void BeatVizEditor::setPage (int p)
+{
+    page = jlimit (0, 2, p);
+    for (int i = 0; i < 3; ++i)
+        for (auto* c : pageComps[i])
+            c->setVisible (panelOpen && i == page);
+    for (size_t i = 0; i < 3; ++i)
+    {
+        pageBtn[i].setVisible (panelOpen);
+        pageBtn[i].setToggleState ((int) i == page, dontSendNotification);
+    }
+    repaint();
 }
 
 void BeatVizEditor::showPanel (bool shouldShow)
 {
     panelOpen = shouldShow;
-    for (auto* c : panelComps)
-        c->setVisible (shouldShow);
-    repaint();
+    setPage (page);
+}
+
+void BeatVizEditor::openSettings (int p)
+{
+    page = p;
+    showPanel (true);
 }
 
 void BeatVizEditor::resized()
 {
     const float W = (float) getWidth(), H = (float) getHeight(), s = W / kRefW;
-    panelRect = { 0.05f * W, 0.22f * H, 0.90f * W, 0.68f * H };
+    panelRect = { 0.05f * W, 0.20f * H, 0.90f * W, 0.70f * H };
     gearRect = { W - 40.f * s, H - 44.f * s, 28.f * s, 28.f * s };
 
     auto r = panelRect.reduced (12.f * s).toNearestInt();
-    const int rh = r.getHeight() / 13, lw = (int) (r.getWidth() * 0.26f);
-    auto row = [&] (Label& l, Component& c)
+    const int rh = r.getHeight() / 11, lw = (int) (r.getWidth() * 0.30f);
+
+    // page buttons
     {
-        auto a = r.removeFromTop (rh).reduced (0, 2);
+        auto a = r.removeFromTop (rh);
+        const int bw = a.getWidth() / 3;
+        for (size_t i = 0; i < 3; ++i) pageBtn[i].setBounds (a.removeFromLeft (bw).reduced (2, 2));
+        r.removeFromTop (rh / 3);
+    }
+
+    auto labelRow = [&] (Label& l, Component& c)
+    {
+        auto a = r.removeFromTop (rh).reduced (0, 3);
         l.setBounds (a.removeFromLeft (lw));
         c.setBounds (a);
     };
-    row (lTitle, titleEd); row (lPreset, presetBox); row (lMode, modeBox); row (lLook, lookBox);
-    row (lSens, sensS); row (lGlow, glowS); row (lSync, syncS);
-    for (size_t i = 0; i < 4; ++i)
+
+    // page 0: tabs
     {
-        auto ra = r.removeFromTop (rh).reduced (0, 2);
-        laneLbl[i].setBounds (ra.removeFromLeft (lw));
-        chBox[i].setBounds (ra.removeFromRight ((int) (ra.getWidth() * 0.28f)));
-        showBtn[i].setBounds (ra.removeFromRight ((int) (ra.getWidth() * 0.28f)));
-        laneEd[i].setBounds (ra.reduced (0, 0));
+        auto copy = r;
+        hintTabs.setBounds (copy.removeFromTop (rh * 3));
+        auto split = [&] (Rectangle<int> row, Rectangle<int>& name, Rectangle<int>& show, Rectangle<int>& ch)
+        {
+            row.removeFromLeft (lw);
+            ch = row.removeFromRight ((int) (row.getWidth() * 0.30f));
+            show = row.removeFromRight ((int) (row.getWidth() * 0.22f));
+            name = row.reduced (0, 0);
+        };
+        Rectangle<int> n, sh, c;
+        auto hdr = copy.removeFromTop (rh * 2 / 3);
+        split (hdr, n, sh, c);
+        lColName.setBounds (n); lColShow.setBounds (sh.withTrimmedLeft (6)); lColCh.setBounds (c);
+        for (size_t i = 0; i < 4; ++i)
+        {
+            auto row = copy.removeFromTop (rh).reduced (0, 3);
+            laneLbl[i].setBounds (row.removeFromLeft (lw));
+            split (row.withX (row.getX() - lw).withWidth (row.getWidth() + lw), n, sh, c);
+            laneEd[i].setBounds (n);
+            showBtn[i].setBounds (sh.withSizeKeepingCentre (22, 22));
+            chBox[i].setBounds (c);
+        }
     }
-    auto a = r.removeFromTop (rh).reduced (0, 2);
-    const int bw = a.getWidth() / 3;
-    bgBtn.setBounds (a.removeFromLeft (bw).reduced (2, 0));
-    cenBtn.setBounds (a.removeFromLeft (bw).reduced (2, 0));
-    clrBtn.setBounds (a.reduced (2, 0));
+
+    // page 1: notes
+    {
+        auto copy = r;
+        hintNotes.setBounds (copy.removeFromTop (rh * 3));
+        lEditing.setBounds (copy.removeFromTop (rh));
+        auto row = [&] (Label& l, Component& c)
+        {
+            auto a = copy.removeFromTop (rh).reduced (0, 3);
+            l.setBounds (a.removeFromLeft (lw));
+            c.setBounds (a);
+        };
+        row (lLo, loS); row (lSpan, spanS); row (lUp, upS); row (lSpread, spreadS);
+    }
+
+    // page 2: look
+    labelRow (lTitle, titleEd);
+    labelRow (lPreset, presetBox);
+    labelRow (lGlow, glowS);
+    labelRow (lDir, dirBox);
+    {
+        r.removeFromTop (rh / 2);
+        auto a = r.removeFromTop (rh).reduced (0, 2);
+        const int bw = a.getWidth() / 3;
+        bgBtn.setBounds (a.removeFromLeft (bw).reduced (2, 0));
+        cenBtn.setBounds (a.removeFromLeft (bw).reduced (2, 0));
+        clrBtn.setBounds (a.reduced (2, 0));
+        hintLook.setBounds (r.removeFromTop (rh * 3));
+    }
 }
 
 void BeatVizEditor::mouseDown (const MouseEvent& e)
@@ -280,10 +393,7 @@ void BeatVizEditor::mouseDown (const MouseEvent& e)
 
 double BeatVizEditor::nowInput() const
 {
-    double a = proc.audioTime.load();
-    const double dt = Time::getMillisecondCounterHiRes() - proc.audioWall.load();
-    if (dt >= 0.0 && dt < 120.0) a += dt / 1000.0;
-    return a;
+    return Time::getMillisecondCounterHiRes() * 0.001;      // wall clock; the processor stamps notes the same way
 }
 
 String BeatVizEditor::laneName (int i) const
@@ -351,27 +461,14 @@ void BeatVizEditor::updateNow()
     if (notes.size() > 1500) notes.erase (notes.begin(), notes.begin() + 500);
 
     // low-end pulse (drives shake / centre pulse)
-    const float low = proc.analyzer.lowLevel.load();
-    const float d = low - lowSmooth;
-    if (d > 0.03f) kick = jmax (kick, jmin (1.f, d * 6.f));
-    lowSmooth += (low - lowSmooth) * 0.3f;
+    const float k = proc.analyzer.kickTrigger.exchange (0.f);
+    if (k > 0.f) kick = jmax (kick, k);
     kick *= 0.88f;
-    levelSmooth += (proc.analyzer.level.load() - levelSmooth) * 0.2f;
+    levelSmooth += (kick * 0.3f - levelSmooth) * 0.2f;
 
-    // auto-scale the vertical pitch range for the selected lane
-    const double L = proc.lookaheadSec.load(), heard = nowIn - L;
-    const double viewFuture = jmax (0.5, L);
-    float lo = 1000.f, hi = -1000.f;
-    for (auto& g : notes)
-        if (g.lane == selLane && g.t0 < heard + viewFuture && (g.open ? nowIn : g.t1) > heard - viewFuture * 4.3)
-        { lo = jmin (lo, g.midi); hi = jmax (hi, g.midi); }
-    if (hi >= lo)
-    {
-        lo -= 1.f; hi += 1.f;
-        if (hi - lo < 8.f) { const float c = 0.5f * (hi + lo); lo = c - 4.f; hi = c + 4.f; }
-        yLo += (lo - yLo) * 0.06f;
-        yHi += (hi - yHi) * 0.06f;
-    }
+    // keep the Notes page pointed at the selected tab
+    if (selLane != attachedLane) attachNoteSliders();
+    lEditing.setText ("Editing tab " + String (selLane + 1) + ":  " + laneName (selLane), dontSendNotification);
 
     for (auto& p : parts)
     {
@@ -385,8 +482,11 @@ void BeatVizEditor::updateNow()
 
 float BeatVizEditor::mapY (float midi, float yTop, float yBot) const
 {
-    const float span = jmax (1.f, yHi - yLo);
-    return yBot - jlimit (-0.1f, 1.1f, (midi - yLo) / span) * (yBot - yTop);
+    // fixed window: lowest note at the bottom, lowest + range at the top. Never changes by itself.
+    const float lo = proc.getParam ("lo" + String (selLane));
+    const float span = jmax (1.f, proc.getParam ("span" + String (selLane)));
+    const float t = jlimit (0.f, 1.f, (midi - lo) / span);
+    return yBot - t * (yBot - yTop);
 }
 
 void BeatVizEditor::paint (Graphics& g)
@@ -419,7 +519,8 @@ void BeatVizEditor::paint (Graphics& g)
                                                       (rng.nextFloat() - 0.5f) * kick * P.shake * 7.f * s));
 
     const float playX = 0.4132f * W, futureW = 0.118f * W, pastW = 0.515f * W;   // time flows left -> right
-    const double L = proc.lookaheadSec.load(), heard = nowIn - L, viewFuture = jmax (0.5, L);
+    const double heard = nowIn, viewFuture = 0.5;
+    const float dir = proc.getParam ("dir") > 0.5f ? -1.f : 1.f;     // +1: notes travel left -> right
     const float pps = futureW / (float) viewFuture;
 
     // dust
@@ -536,31 +637,36 @@ void BeatVizEditor::paint (Graphics& g)
     }
 
     // ---------- notes ----------
+    const float futX = playX - dir * futureW, pastX = playX + dir * pastW;      // far edges of the view
+    const float viewL = jmin (futX, pastX), viewR = jmax (futX, pastX);
+    const double pastSecs = (double) (pastW / pps);
     {
-        const float yTop = 0.30f * H, yBot = 0.48f * H, nh = P.noteH * s, rad = P.noteRadius * s;
+        const float cy = (0.39f + proc.getParam ("noteY")) * H, half = 0.09f * H * proc.getParam ("noteSpread");
+        const float yTop = cy - half, yBot = cy + half, nh = P.noteH * s, rad = P.noteRadius * s;
         const Colour laneCol (P.lanes[(size_t) selLane].colour);
         const GNote* latest = nullptr;
+        auto X = [&] (double t) { return playX + dir * (float) (heard - t) * pps; };
+
         g.saveState();
-        g.reduceClipRegion (Rectangle<float> (playX - futureW - 4.f * s, 0.f, pastW + futureW + 8.f * s, H).toNearestInt());
+        g.reduceClipRegion (Rectangle<float> (viewL - 4.f * s, 0.f, viewR - viewL + 8.f * s, H).toNearestInt());
 
         for (auto& n : notes)
         {
             if (n.lane != selLane) continue;
             const double end = n.open ? nowIn : n.t1;
-            const float xs = playX + (float) (heard - n.t0) * pps;     // note start (right edge)
-            const float xe = playX + (float) (heard - end) * pps;      // note end   (left edge)
-            const float w = jmax (xs - xe, 11.f * s);
-            const float x0 = xe, x1 = xe + w;
-            if (x1 < playX - futureW - 30.f || x0 > playX + pastW + 30.f) continue;
+            const float xs = X (n.t0), xe = X (end);
+            const float w = jmax (std::abs (xs - xe), 11.f * s);
+            const float x0 = jmin (xs, xe), x1 = x0 + w;
+            if (x1 < viewL - 30.f || x0 > viewR + 30.f) continue;
 
             const float y = mapY (n.midi, yTop, yBot);
             Rectangle<float> r (x0, y - nh * 0.5f, w, nh);
 
-            const bool future = x1 < playX, past = x0 > playX, active = ! future && ! past;
+            const bool future = n.t0 > heard, past = end < heard, active = ! future && ! past;
             float a;
             Colour c = laneCol;
             if (future)
-                a = 0.55f + 0.4f * jlimit (0.f, 1.f, 1.f - (playX - x1) / futureW);   // coming up: bright
+                a = 0.55f + 0.4f * jlimit (0.f, 1.f, 1.f - (float) ((n.t0 - heard) / viewFuture));
             else if (active)
             {
                 a = 1.f;
@@ -568,7 +674,7 @@ void BeatVizEditor::paint (Graphics& g)
             }
             else
             {
-                a = std::pow (jlimit (0.f, 1.f, 1.f - (x0 - playX) / pastW), 1.3f) * 0.42f;   // played: dim trail
+                a = std::pow (jlimit (0.f, 1.f, 1.f - (float) ((heard - end) / pastSecs)), 1.3f) * 0.42f;
                 c = c.withMultipliedBrightness (0.7f);
             }
 
@@ -582,7 +688,8 @@ void BeatVizEditor::paint (Graphics& g)
             }
             g.setColour (c.withAlpha (a));
             g.fillRoundedRectangle (r, rad);
-            if (active)
+
+            if (active)   // note name while the white line is on the note
             {
                 g.setColour (Colours::white.withAlpha (0.95f));
                 g.setFont (Font (FontOptions (8.5f * s, Font::bold)));
@@ -591,11 +698,10 @@ void BeatVizEditor::paint (Graphics& g)
                             Justification::centred, false);
             }
 
-            // markers on the playhead
-            const float dist = future ? (playX - x1) : active ? 0.f : (x0 - playX);
-            if (dist < 0.5f * pps && ! active)
+            const double dt = future ? n.t0 - heard : active ? 0.0 : heard - end;
+            if (dt < 0.5 && ! active)
             {
-                const float ma = 0.45f * (1.f - dist / (0.5f * pps));
+                const float ma = 0.45f * (1.f - (float) (dt / 0.5));
                 glow (g, { playX, y }, 7.f * s, Colours::white, ma * 0.5f);
                 g.setColour (Colours::white.withAlpha (ma));
                 g.fillEllipse (playX - 2.f * s, y - 2.f * s, 4.f * s, 4.f * s);
@@ -615,19 +721,20 @@ void BeatVizEditor::paint (Graphics& g)
         }
     }
 
-    // ---------- waveform ----------
+    // ---------- pulse strip at the bottom ----------
     {
         const float wy = 0.865f * H, maxH = 0.032f * H, pitch = 3.f * s;
-        for (float x = playX - futureW; x <= playX + pastW; x += pitch)
+        for (float x = viewL; x <= viewR; x += pitch)
         {
-            const double ta = heard + (double) (playX - (x + pitch)) / pps, tb = heard + (double) (playX - x) / pps;
-            const int64_t s0 = (int64_t) std::floor (ta * 100.0), s1 = jmin (s0 + 24, (int64_t) std::floor (tb * 100.0));
+            const double t1 = heard - (double) dir * (double) (x - playX) / pps;
+            const double t2 = heard - (double) dir * (double) (x + pitch - playX) / pps;
+            const int64_t s0 = (int64_t) std::floor (jmin (t1, t2) * 100.0), s1 = jmin (s0 + 24, (int64_t) std::floor (jmax (t1, t2) * 100.0));
             float pk = 0.f;
             for (int64_t sl = s0; sl <= s1; ++sl) pk = jmax (pk, proc.analyzer.getWave (sl));
             const float h = std::pow (jmin (1.f, pk * 1.6f), 0.55f) * maxH + 0.8f * s;
-            const bool upcoming = x < playX;
-            const float al = upcoming ? 0.9f * jlimit (0.f, 1.f, 0.35f + (x - (playX - futureW)) / futureW)
-                                      : 0.34f * (1.f - 0.5f * (x - playX) / pastW);
+            const bool upcoming = t1 > heard;
+            const float al = upcoming ? 0.9f * (1.f - 0.65f * jlimit (0.f, 1.f, (float) ((t1 - heard) / viewFuture)))
+                                      : 0.34f * (1.f - 0.5f * jlimit (0.f, 1.f, (float) ((heard - t1) / pastSecs)));
             g.setColour (Colours::white.withAlpha (al));
             g.fillRect (x, wy - h, 1.6f * s, h * 2.f);
         }

@@ -25,6 +25,8 @@ struct Preset
     float noteRadius;    // corner radius
     float defaultSens;   // detection sensitivity 0..1
     bool particles;      // floating dust
+    std::array<int, 4> pitchLo;    // lowest MIDI note shown on each tab (fixed, never auto-moves)
+    std::array<int, 4> pitchSpan;  // semitones shown on each tab
 };
 
 inline const std::array<Preset, 3>& getPresets()
@@ -38,7 +40,8 @@ inline const std::array<Preset, 3>& getPresets()
              { "bass",    30.f,  220.f, 1, false, 0xffff5c8a },
              { "chords", 180.f,  900.f, 3, false, 0xfff2f2f2 } }},
           0xffff3fa4, 0xff0b0a0d, 0xff050507,
-          1.0f, 0.5f, 0.6f, 9.f, 2.5f, 0.55f, false },
+          1.0f, 0.5f, 0.6f, 9.f, 2.5f, 0.55f, false,
+          {{ 60, 60, 24, 48 }}, {{ 24, 24, 24, 24 }} },
 
         // ---- Ambient: cold ice colours, big soft notes, drifting dust ----
         { "Ambient",
@@ -47,7 +50,8 @@ inline const std::array<Preset, 3>& getPresets()
              { "sub",      28.f,  160.f, 1, false, 0xff6fe3c1 },
              { "air",    4200.f, 12000.f, 2, false, 0xffffffff } }},
           0xff8fd8ff, 0xff070d12, 0xff03060a,
-          1.3f, 0.f, 0.5f, 11.f, 5.5f, 0.35f, true },
+          1.3f, 0.f, 0.5f, 11.f, 5.5f, 0.35f, true,
+          {{ 48, 60, 24, 72 }}, {{ 24, 24, 24, 24 }} },
 
         // ---- Opium / Darktrap: blood red, hard square notes, screen shake ----
         { "Opium / Darktrap",
@@ -56,7 +60,8 @@ inline const std::array<Preset, 3>& getPresets()
              { "lead",  1200.f, 5000.f, 2, false, 0xfff5f5f5 },
              { "hats",  6000.f, 16000.f, 1, true,  0xff9d9da8 } }},
           0xffe0182d, 0xff0d0506, 0xff050203,
-          1.0f, 1.0f, 0.85f, 8.f, 0.8f, 0.55f, false },
+          1.0f, 1.0f, 0.85f, 8.f, 0.8f, 0.55f, false,
+          {{ 24, 48, 60, 48 }}, {{ 24, 24, 24, 24 }} },
     }};
     return p;
 }
