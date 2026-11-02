@@ -39,11 +39,18 @@ public:
     juce::AudioProcessorValueTreeState apvts;
     Analyzer analyzer;
     std::atomic<double> hostBpm { 0.0 };
+    std::atomic<double> hostPpq { 0.0 };        // song position in beats at the start of the last block
+    std::atomic<double> hostWall { 0.0 };       // wall clock (s) when that block started
+    std::atomic<bool> hostPlaying { false };
+    std::atomic<int> beatsPerBar { 4 };
+    std::atomic<double> loopAuto { 0.0 };       // loop length in beats found by watching the song position jump back
 
 private:
     int openId[16][128] {};
     int openLane[16][128] {};
     double sr = 44100.0;
+    double lastPpq = -1.0, cycleStart = 0.0;
+    bool haveCycle = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BeatVizProcessor)
 };

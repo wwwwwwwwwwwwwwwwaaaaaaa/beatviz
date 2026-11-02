@@ -11,7 +11,7 @@ struct VizEvent
     int type = 0;      // 0 = note start, 1 = note end
     int lane = 0;
     int id = 0;
-    double t = 0.0;    // seconds (wall clock)
+    double t = 0.0;    // position in beats (host quarter notes)
     float midi = 0.f;
     int vel = 0;
 };
@@ -39,10 +39,10 @@ public:
 
     int newNoteId() { return ++nextId; }
 
-    void noteOn (int lane, int id, double t, int midi, int vel)
+    void noteOn (int lane, int id, double beat, double wallSec, int midi, int vel)
     {
-        emit (0, lane, id, t, (float) midi, vel);
-        pulse (t, (float) vel / 127.f);
+        emit (0, lane, id, beat, (float) midi, vel);
+        pulse (wallSec, (float) vel / 127.f);
         if (midi < 48) kickTrigger.store (std::max (kickTrigger.load(), (float) vel / 127.f));
 
         chroma[(size_t) (midi % 12)] += (double) vel / 127.0;

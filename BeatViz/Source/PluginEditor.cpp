@@ -28,6 +28,19 @@ namespace
         return String (n[((midi % 12) + 12) % 12]) + String (midi / 12 - 1);
     }
 
+    struct Picker : public ColourSelector, private ChangeListener
+    {
+        explicit Picker (Colour c) : ColourSelector (ColourSelector::showSliders | ColourSelector::showColourspace, 4, 4)
+        {
+            setCurrentColour (c, dontSendNotification);
+            addChangeListener (this);
+            setSize (260, 300);
+        }
+        ~Picker() override { removeChangeListener (this); }
+        void changeListenerCallback (ChangeBroadcaster*) override { if (onPick) onPick (getCurrentColour()); }
+        std::function<void (Colour)> onPick;
+    };
+
     Image makeBlurred (const Image& src, int targetW, int radius)
     {
         const float ar = (float) src.getHeight() / (float) jmax (1, src.getWidth());
@@ -129,8 +142,8 @@ BeatVizEditor::BeatVizEditor (BeatVizProcessor& p) : AudioProcessorEditor (&p), 
     };
 
     // ---- page buttons ----
-    const char* pageNames[3] = { "Tabs", "Notes", "Look" };
-    for (size_t i = 0; i < 3; ++i)
+    const char* pageNames[4] = { "Tabs", "Notes", "Look", "Backdrop" };
+    for (size_t i = 0; i < 4; ++i)
     {
         pageBtn[i].setButtonText (pageNames[i]);
         pageBtn[i].setClickingTogglesState (true);
@@ -146,9 +159,9 @@ BeatVizEditor::BeatVizEditor (BeatVizProcessor& p) : AudioProcessorEditor (&p), 
 
     // ---- page 0: Tabs ----
     label (hintTabs, "FL doesn't tell plugins your pattern names, so type your own below. "
-                     "A tab shows the notes whose colour matches its MIDI channel (note colour 1 = channel 1, colour 2 = channel 2...). "
+                     "A tab shows the notes with the matching note colour number (the 1-16 grid at the top-left of the piano roll). Select notes first, then pick a number. "
                      "Untick \"show\" to hide a tab.", true);
-    label (lColName, "Name"); label (lColShow, "Show"); label (lColCh, "MIDI channel");
+    label (lColName, "Name"); label (lColShow, "Show"); label (lColCh, "Note colour #");
     StringArray chans { "Any" };
     for (int c = 1; c <= 16; ++c) chans.add (String (c));
     for (size_t i = 0; i < 4; ++i)
@@ -168,8 +181,20 @@ BeatVizEditor::BeatVizEditor (BeatVizProcessor& p) : AudioProcessorEditor (&p), 
     for (size_t i = 0; i < 4; ++i) { pageComps[0].push_back (&laneLbl[i]); pageComps[0].push_back (&laneEd[i]); pageComps[0].push_back (&showBtn[i]); pageComps[0].push_back (&chBox[i]); }
 
     // ---- page 1: Notes ----
-    label (hintNotes, "Click a tab at the top of the visualiser to choose it, then place its notes here. "
-                      "Notes never move by themselves: the lowest note sits at the bottom and the highest at the top.", true);
+    label (hintNotes, "Click a tab at the top of the visualiser to choose it. Notes never move by themselves. "
+                      "After one pass through your pattern, BeatViz remembers it and shows the notes ahead of time. "
+                      "Set Loop length to your pattern length.", true);
+    label (lLoop, "Loop length"); label (lLearned, "");
+    {
+        StringArray bars { "Auto", "1 bar", "2 bars", "4 bars", "8 bars", "16 bars" };
+        loopBox.addItemList (bars, 1);
+        loopBox.setColour (ComboBox::backgroundColourId, Colour (0xff1a1a1f));
+        loopBox.setColour (ComboBox::textColourId, Colours::white);
+        loopBox.setColour (ComboBox::outlineColourId, Colours::white.withAlpha (0.18f));
+        loopBox.setColour (ComboBox::arrowColourId, Colours::white.withAlpha (0.6f));
+        addChildComponent (loopBox);
+        loopAtt = std::make_unique<AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, "loopBars", loopBox);
+    }
     label (lEditing, ""); label (lLo, "Lowest note"); label (lSpan, "Height (semitones)");
     label (lUp, "Move up / down"); label (lSpread, "Spread out");
     slider (loS); slider (spanS); slider (upS); slider (spreadS);
@@ -178,7 +203,7 @@ BeatVizEditor::BeatVizEditor (BeatVizProcessor& p) : AudioProcessorEditor (&p), 
     upS.textFromValueFunction     = [] (double v) { return String (roundToInt (-v * 100.0)) + " %"; };
     spreadS.textFromValueFunction = [] (double v) { return String (v, 1) + "x"; };
     upS.updateText(); spreadS.updateText();
-    pageComps[1] = { &hintNotes, &lEditing, &lLo, &loS, &lSpan, &spanS, &lUp, &upS, &lSpread, &spreadS };
+    pageComps[1] = { &hintNotes, &lEditing, &lLo, &loS, &lSpan, &spanS, &lUp, &upS, &lSpread, &spreadS, &lLoop, &loopBox, &lLearned };
 
     // ---- page 2: Look ----
     label (lTitle, "Title"); label (lPreset, "Style"); label (lGlow, "Glow"); label (lDir, "Notes scroll");
@@ -201,8 +226,43 @@ BeatVizEditor::BeatVizEditor (BeatVizProcessor& p) : AudioProcessorEditor (&p), 
         b->setColour (TextButton::textColourOffId, Colours::white);
         addChildComponent (*b);
     }
-    label (hintLook, "Pictures are saved inside your FL project. Changing the style resets tab names and note positions to that style's defaults.", true);
-    pageComps[2] = { &lTitle, &titleEd, &lPreset, &presetBox, &lGlow, &glowS, &lDir, &dirBox, &bgBtn, &cenBtn, &clrBtn, &hintLook };
+    label (hintLook, "Changing the style resets tab names and note positions to that style's defaults.", true);
+    pageComps[2] = { &lTitle, &titleEd, &lPreset, &presetBox, &lGlow, &glowS, &lDir, &dirBox, &hintLook };
+
+    // ---- page 3: Backdrop ----
+    label (lColour, "Colour"); label (lBlur, "Blur"); label (lDim, "Darkness"); label (lBars, "Cinema bars"); label (lWaveSrc, "Waveform");
+    label (hintBg, "Pictures are saved inside your FL project. The waveform at the bottom follows your Master channel when BeatViz Tap is on it.", true);
+    for (auto* b : { &bgColBtn, &bgColResetBtn })
+    {
+        b->setColour (TextButton::buttonColourId, Colour (0xff1a1a1f));
+        b->setColour (TextButton::textColourOffId, Colours::white);
+        addChildComponent (*b);
+    }
+    slider (blurS); slider (dimS);
+    blurAtt = std::make_unique<AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, "blur", blurS);
+    dimAtt  = std::make_unique<AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, "bgDim", dimS);
+    blurS.textFromValueFunction = [] (double v) { return v < 0.34 ? String ("soft") : v < 0.67 ? String ("medium") : String ("heavy"); };
+    dimS.textFromValueFunction  = [] (double v) { return String (roundToInt (v * 100.0)) + " %"; };
+    blurS.updateText(); dimS.updateText();
+    addChildComponent (barsBtn);
+    barsAtt = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, "bars", barsBtn);
+    pageComps[3] = { &lColour, &bgColBtn, &bgColResetBtn, &lBlur, &blurS, &lDim, &dimS, &lBars, &barsBtn, &lWaveSrc, &bgBtn, &cenBtn, &clrBtn, &hintBg };
+
+    bgColBtn.onClick = [this]
+    {
+        auto picker = std::make_unique<Picker> (baseColour());
+        SafePointer<BeatVizEditor> safe (this);
+        picker->onPick = [safe] (Colour c)
+        {
+            if (safe != nullptr) safe->proc.apvts.state.setProperty ("bgColour", c.toString(), nullptr);
+        };
+        CallOutBox::launchAsynchronously (std::move (picker), getLocalArea (&bgColBtn, bgColBtn.getLocalBounds()), this);
+    };
+    bgColResetBtn.onClick = [this] { proc.apvts.state.removeProperty ("bgColour", nullptr); };
+
+    for (int i = 0; i < 14; ++i)
+        orbs.push_back ({ rng.nextFloat(), rng.nextFloat(), (rng.nextFloat() - 0.5f) * 0.0006f, (rng.nextFloat() - 0.5f) * 0.0005f,
+                          0.06f + rng.nextFloat() * 0.10f, rng.nextFloat() * 6.28f });
 
     auto pick = [this] (bool background)
     {
@@ -220,7 +280,8 @@ BeatVizEditor::BeatVizEditor (BeatVizProcessor& p) : AudioProcessorEditor (&p), 
     {
         proc.apvts.state.removeProperty ("bgPath", nullptr);
         proc.apvts.state.removeProperty ("centrePath", nullptr);
-        bgBlur = {}; centreImg = {};
+        for (auto& im : blurImgs) im = {};
+        centreImg = {};
     };
 
     if (File f (proc.apvts.state.getProperty ("bgPath").toString()); f.existsAsFile()) loadBackground (f);
@@ -236,7 +297,8 @@ void BeatVizEditor::loadBackground (const File& f)
 {
     auto img = ImageFileFormat::loadFrom (f);
     if (img.isNull()) return;
-    bgBlur = makeBlurred (img, 160, 5);
+    const int radii[3] = { 2, 5, 9 };
+    for (size_t i = 0; i < 3; ++i) blurImgs[i] = makeBlurred (img, 128, radii[i]);
     proc.apvts.state.setProperty ("bgPath", f.getFullPathName(), nullptr);
 }
 
@@ -278,11 +340,11 @@ void BeatVizEditor::attachNoteSliders()
 
 void BeatVizEditor::setPage (int p)
 {
-    page = jlimit (0, 2, p);
-    for (int i = 0; i < 3; ++i)
+    page = jlimit (0, 3, p);
+    for (int i = 0; i < 4; ++i)
         for (auto* c : pageComps[i])
             c->setVisible (panelOpen && i == page);
-    for (size_t i = 0; i < 3; ++i)
+    for (size_t i = 0; i < 4; ++i)
     {
         pageBtn[i].setVisible (panelOpen);
         pageBtn[i].setToggleState ((int) i == page, dontSendNotification);
@@ -314,8 +376,8 @@ void BeatVizEditor::resized()
     // page buttons
     {
         auto a = r.removeFromTop (rh);
-        const int bw = a.getWidth() / 3;
-        for (size_t i = 0; i < 3; ++i) pageBtn[i].setBounds (a.removeFromLeft (bw).reduced (2, 2));
+        const int bw = a.getWidth() / 4;
+        for (size_t i = 0; i < 4; ++i) pageBtn[i].setBounds (a.removeFromLeft (bw).reduced (2, 2));
         r.removeFromTop (rh / 3);
     }
 
@@ -355,7 +417,7 @@ void BeatVizEditor::resized()
     // page 1: notes
     {
         auto copy = r;
-        hintNotes.setBounds (copy.removeFromTop (rh * 3));
+        hintNotes.setBounds (copy.removeFromTop (rh * 3 + rh / 2));
         lEditing.setBounds (copy.removeFromTop (rh));
         auto row = [&] (Label& l, Component& c)
         {
@@ -363,22 +425,53 @@ void BeatVizEditor::resized()
             l.setBounds (a.removeFromLeft (lw));
             c.setBounds (a);
         };
-        row (lLo, loS); row (lSpan, spanS); row (lUp, upS); row (lSpread, spreadS);
+        row (lLo, loS); row (lSpan, spanS); row (lUp, upS); row (lSpread, spreadS); row (lLoop, loopBox);
+        lLearned.setBounds (copy.removeFromTop (rh));
     }
 
     // page 2: look
-    labelRow (lTitle, titleEd);
-    labelRow (lPreset, presetBox);
-    labelRow (lGlow, glowS);
-    labelRow (lDir, dirBox);
     {
-        r.removeFromTop (rh / 2);
-        auto a = r.removeFromTop (rh).reduced (0, 2);
+        auto copy = r;
+        auto row = [&] (Label& l, Component& c)
+        {
+            auto x = copy.removeFromTop (rh).reduced (0, 3);
+            l.setBounds (x.removeFromLeft (lw));
+            c.setBounds (x);
+        };
+        row (lTitle, titleEd); row (lPreset, presetBox); row (lGlow, glowS); row (lDir, dirBox);
+        copy.removeFromTop (rh / 2);
+        hintLook.setBounds (copy.removeFromTop (rh * 2));
+    }
+
+    // page 3: backdrop
+    {
+        auto copy = r;
+        {
+            auto x = copy.removeFromTop (rh).reduced (0, 3);
+            lColour.setBounds (x.removeFromLeft (lw));
+            bgColBtn.setBounds (x.removeFromLeft (x.getWidth() / 2).reduced (0, 0).withTrimmedRight (3));
+            bgColResetBtn.setBounds (x.withTrimmedLeft (3));
+        }
+        auto row = [&] (Label& l, Component& c)
+        {
+            auto x = copy.removeFromTop (rh).reduced (0, 3);
+            l.setBounds (x.removeFromLeft (lw));
+            c.setBounds (x);
+        };
+        row (lBlur, blurS); row (lDim, dimS);
+        {
+            auto x = copy.removeFromTop (rh).reduced (0, 3);
+            lBars.setBounds (x.removeFromLeft (lw));
+            barsBtn.setBounds (x.removeFromLeft (30));
+        }
+        lWaveSrc.setBounds (copy.removeFromTop (rh).reduced (0, 3));
+        copy.removeFromTop (rh / 3);
+        auto a = copy.removeFromTop (rh).reduced (0, 2);
         const int bw = a.getWidth() / 3;
         bgBtn.setBounds (a.removeFromLeft (bw).reduced (2, 0));
         cenBtn.setBounds (a.removeFromLeft (bw).reduced (2, 0));
         clrBtn.setBounds (a.reduced (2, 0));
-        hintLook.setBounds (r.removeFromTop (rh * 3));
+        hintBg.setBounds (copy.removeFromTop (rh * 2));
     }
 }
 
@@ -391,9 +484,40 @@ void BeatVizEditor::mouseDown (const MouseEvent& e)
         if (! tabRects[i].isEmpty() && tabRects[i].expanded (3.f).contains (pt)) { selLane = (int) i; return; }
 }
 
+double BeatVizEditor::loopLenBeats() const
+{
+    const int choice = (int) proc.getParam ("loopBars");
+    const double bar = (double) proc.beatsPerBar.load();
+    static const int bars[] = { 0, 1, 2, 4, 8, 16 };
+    if (choice > 0) return bars[choice] * bar;
+    const double a = proc.loopAuto.load();
+    return a > 0.0 ? a : 4.0 * bar;
+}
+
+double BeatVizEditor::nowBeats() const
+{
+    const double wall = Time::getMillisecondCounterHiRes() * 0.001;
+    double bpm = proc.hostBpm.load();
+    if (bpm <= 0.0) bpm = 120.0;
+    const double dt = wall - proc.hostWall.load();
+    const bool run = proc.hostPlaying.load() && dt >= 0.0 && dt < 1.0;     // freeze if FL stops calling us
+    return proc.hostPpq.load() + (run ? dt * bpm / 60.0 : 0.0);
+}
+
 double BeatVizEditor::nowInput() const
 {
     return Time::getMillisecondCounterHiRes() * 0.001;      // wall clock; the processor stamps notes the same way
+}
+
+bool BeatVizEditor::hasCustomColour() const
+{
+    return proc.apvts.state.getProperty ("bgColour").toString().isNotEmpty();
+}
+
+Colour BeatVizEditor::baseColour() const
+{
+    if (hasCustomColour()) return Colour::fromString (proc.apvts.state.getProperty ("bgColour").toString());
+    return Colour (getPresets()[(size_t) presetIdx].accent);
 }
 
 String BeatVizEditor::laneName (int i) const
@@ -423,7 +547,7 @@ void BeatVizEditor::updateNow()
     if (pi != presetIdx)
     {
         presetIdx = pi;
-        notes.clear();
+        mem.clear();
         selLane = 0;
         for (size_t i = 0; i < 4; ++i)
         {
@@ -433,6 +557,17 @@ void BeatVizEditor::updateNow()
         applyPresetDefaults();
     }
 
+    // where are we in the loop?
+    const double L = loopLenBeats();
+    if (std::abs (L - lastLoopLen) > 1e-6) { mem.clear(); lastLoopLen = L; }
+    nowIn = nowInput();
+    nowBeat = nowBeats();
+    const double phaseNow = std::fmod (std::fmod (nowBeat, L) + L, L);
+    if (phaseNow < lastPhase - L * 0.5) ++loopCounter;                  // wrapped around: a new pass
+    lastPhase = phaseNow;
+
+    auto phaseOf = [L] (double beat) { return std::fmod (std::fmod (beat, L) + L, L); };
+
     VizEvent ev[128];
     int n;
     while ((n = proc.analyzer.popEvents (ev, 128)) > 0)
@@ -440,25 +575,44 @@ void BeatVizEditor::updateNow()
         {
             const auto& e = ev[i];
             if (e.type == 0)
-                notes.push_back ({ e.id, e.lane, e.t, e.t, true, e.midi, e.vel });
+            {
+                const double ph = phaseOf (e.t);
+                const int midi = (int) std::lround (e.midi);
+                MemNote* hit = nullptr;
+                for (auto& m : mem)
+                {
+                    double d = std::abs (m.phase - ph);
+                    d = jmin (d, L - d);
+                    if (m.lane == e.lane && (int) std::lround (m.midi) == midi && d < 0.07) { hit = &m; break; }
+                }
+                if (hit == nullptr) { mem.push_back ({ e.id, e.lane, e.midi, ph, 0.05, e.t, e.vel, true, loopCounter }); }
+                else { hit->id = e.id; hit->phase = ph; hit->absStart = e.t; hit->vel = e.vel; hit->open = true; hit->lastLoop = loopCounter; }
+            }
             else
-                for (int j = (int) notes.size() - 1; j >= 0; --j)
-                    if (notes[(size_t) j].id == e.id && notes[(size_t) j].open)
+                for (auto& m : mem)
+                    if (m.id == e.id && m.open)
                     {
-                        notes[(size_t) j].t1 = jmax (e.t, notes[(size_t) j].t0);
-                        notes[(size_t) j].open = false;
+                        m.dur = jmax (0.05, e.t - m.absStart);
+                        m.open = false;
                         break;
                     }
         }
 
+    // forget notes that were deleted from the pattern (not heard for two passes)
+    mem.erase (std::remove_if (mem.begin(), mem.end(), [this] (const MemNote& m) { return ! m.open && loopCounter - m.lastLoop >= 2; }),
+               mem.end());
+    if (mem.size() > 3000) mem.clear();
+
     if (! laneVisible (selLane))
         for (int i = 0; i < 4; ++i) if (laneVisible (i)) { selLane = i; break; }
 
-    nowIn = nowInput();
-    notes.erase (std::remove_if (notes.begin(), notes.end(),
-                                 [this] (const GNote& g) { return ! g.open && g.t1 < nowIn - 14.0; }),
-                 notes.end());
-    if (notes.size() > 1500) notes.erase (notes.begin(), notes.begin() + 500);
+    {
+        int cnt = 0;
+        for (auto& m : mem) if (m.lane == selLane) ++cnt;
+        lLearned.setText (cnt == 0 ? String ("Nothing learned yet on this tab")
+                                   : "Remembered " + String (cnt) + " notes on this tab (loop " + String (L / (double) proc.beatsPerBar.load(), 1) + " bars)",
+                          dontSendNotification);
+    }
 
     // low-end pulse (drives shake / centre pulse)
     const float k = proc.analyzer.kickTrigger.exchange (0.f);
@@ -469,6 +623,17 @@ void BeatVizEditor::updateNow()
     // keep the Notes page pointed at the selected tab
     if (selLane != attachedLane) attachNoteSliders();
     lEditing.setText ("Editing tab " + String (selLane + 1) + ":  " + laneName (selLane), dontSendNotification);
+
+    for (auto& o : orbs)
+    {
+        o.x += o.vx; o.y += o.vy; o.ph += 0.012f;
+        if (o.x < -0.1f) o.x = 1.1f; if (o.x > 1.1f) o.x = -0.1f;
+        if (o.y < -0.1f) o.y = 1.1f; if (o.y > 1.1f) o.y = -0.1f;
+    }
+    tapActive = tap.active();
+    lWaveSrc.setText (tapActive ? "Waveform: following your Master (BeatViz Tap found)"
+                                : "Waveform: BeatViz Tap not found - using MIDI hits",
+                      dontSendNotification);
 
     for (auto& p : parts)
     {
@@ -497,20 +662,37 @@ void BeatVizEditor::paint (Graphics& g)
     const Colour accent (P.accent);
 
     // ---------- background ----------
-    g.setGradientFill (ColourGradient (Colour (P.bgTop), 0.f, 0.f, Colour (P.bgBottom), 0.f, H, false));
-    g.fillAll();
-    if (! bgBlur.isNull())
+    const Colour base = baseColour();
     {
-        const float ia = (float) bgBlur.getWidth() / (float) bgBlur.getHeight(), ba = W / H;
-        const float dw = ia > ba ? H * ia : W, dh = ia > ba ? H : W / ia;
-        g.setImageResamplingQuality (Graphics::highResamplingQuality);
-        g.setOpacity (1.f);
-        g.drawImage (bgBlur, (int) ((W - dw) * 0.5f), (int) ((H - dh) * 0.5f), (int) dw, (int) dh,
-                     0, 0, bgBlur.getWidth(), bgBlur.getHeight());
-        g.setColour (Colour (P.bgBottom).withAlpha (0.80f));
+        const Colour top = hasCustomColour() ? Colour (base.getHue(), base.getSaturation() * 0.9f, 0.20f, 1.f) : Colour (P.bgTop);
+        const Colour bot = hasCustomColour() ? Colour (base.getHue(), base.getSaturation(), 0.06f, 1.f) : Colour (P.bgBottom);
+        g.setGradientFill (ColourGradient (top, 0.f, 0.f, bot, 0.f, H, false));
         g.fillAll();
     }
-    glow (g, { W * 0.5f, H * 0.58f }, W * 0.8f, accent, 0.05f + 0.07f * kick * glowK);
+    const int blurIdx = jlimit (0, 2, roundToInt (proc.getParam ("blur") * 2.f));
+    const auto& bg = blurImgs[(size_t) blurIdx];
+    if (! bg.isNull())
+    {
+        // slow drift + zoom, like a camera moving very slowly
+        const double t = nowIn;
+        const float zoom = 1.14f + 0.03f * (float) std::sin (t * 0.07);
+        const float ia = (float) bg.getWidth() / (float) bg.getHeight(), ba = W / H;
+        const float dw = (ia > ba ? H * ia : W) * zoom, dh = (ia > ba ? H : W / ia) * zoom;
+        const float dx = (float) std::sin (t * 0.05) * 0.025f * W, dy = (float) std::cos (t * 0.04) * 0.018f * H;
+        g.setImageResamplingQuality (Graphics::highResamplingQuality);
+        g.setOpacity (1.f);
+        g.drawImage (bg, (int) ((W - dw) * 0.5f + dx), (int) ((H - dh) * 0.5f + dy), (int) dw, (int) dh,
+                     0, 0, bg.getWidth(), bg.getHeight());
+        g.setColour (base.withAlpha (0.14f));                                   // colour grade
+        g.fillAll();
+        g.setColour (Colours::black.withAlpha (jlimit (0.f, 1.f, proc.getParam ("bgDim") - 0.07f * kick)));
+        g.fillAll();
+    }
+    // soft out-of-focus light orbs
+    for (auto& o : orbs)
+        glow (g, { o.x * W, o.y * H }, o.r * W * (1.f + 0.15f * kick),
+              base, (0.10f + 0.05f * std::sin (o.ph)) * (1.f + 0.8f * kick) * jmin (1.5f, glowK));
+    glow (g, { W * 0.5f, H * 0.58f }, W * 0.8f, base, 0.05f + 0.07f * kick * glowK);
 
     // ---------- content (with shake) ----------
     g.saveState();
@@ -518,10 +700,14 @@ void BeatVizEditor::paint (Graphics& g)
         g.addTransform (AffineTransform::translation ((rng.nextFloat() - 0.5f) * kick * P.shake * 7.f * s,
                                                       (rng.nextFloat() - 0.5f) * kick * P.shake * 7.f * s));
 
-    const float playX = 0.4132f * W, futureW = 0.118f * W, pastW = 0.515f * W;   // time flows left -> right
-    const double heard = nowIn, viewFuture = 0.5;
+    const float playX = 0.4132f * W, futureW = 0.40f * W, pastW = 0.515f * W;   // time flows left -> right
+    const double heard = nowIn;                                       // wall seconds (used by the waveform strip)
     const float dir = proc.getParam ("dir") > 0.5f ? -1.f : 1.f;     // +1: notes travel left -> right
-    const float pps = futureW / (float) viewFuture;
+    double bpm = proc.hostBpm.load(); if (bpm <= 0.0) bpm = 120.0;
+    const float ppb = 0.0675f * W;                                    // pixels per beat
+    const float pps = ppb * (float) bpm / 60.f;                       // pixels per second
+    const double futureBeats = (double) (futureW / ppb), pastBeats = (double) (pastW / ppb);
+    const double viewFuture = futureW / pps;
 
     // dust
     if (P.particles)
@@ -644,85 +830,95 @@ void BeatVizEditor::paint (Graphics& g)
         const float cy = (0.39f + proc.getParam ("noteY")) * H, half = 0.09f * H * proc.getParam ("noteSpread");
         const float yTop = cy - half, yBot = cy + half, nh = P.noteH * s, rad = P.noteRadius * s;
         const Colour laneCol (P.lanes[(size_t) selLane].colour);
-        const GNote* latest = nullptr;
-        auto X = [&] (double t) { return playX + dir * (float) (heard - t) * pps; };
+        const double L = loopLenBeats();
+        const double curPh = std::fmod (std::fmod (nowBeat, L) + L, L);
+        struct Latest { bool set = false; double rel = -1e9; float midi = 0.f; int vel = 0; } latest;
 
         g.saveState();
         g.reduceClipRegion (Rectangle<float> (viewL - 4.f * s, 0.f, viewR - viewL + 8.f * s, H).toNearestInt());
 
-        for (auto& n : notes)
+        for (auto& m : mem)
         {
-            if (n.lane != selLane) continue;
-            const double end = n.open ? nowIn : n.t1;
-            const float xs = X (n.t0), xe = X (end);
-            const float w = jmax (std::abs (xs - xe), 11.f * s);
-            const float x0 = jmin (xs, xe), x1 = x0 + w;
-            if (x1 < viewL - 30.f || x0 > viewR + 30.f) continue;
+            if (m.lane != selLane) continue;
+            const double dur = m.open ? jmax (0.05, nowBeat - m.absStart) : m.dur;
+            double rel0 = std::fmod (m.phase - curPh, L);
+            if (rel0 < 0.0) rel0 += L;                       // 0 .. L : how many beats until it starts
+            const float y = mapY (m.midi, yTop, yBot);
 
-            const float y = mapY (n.midi, yTop, yBot);
-            Rectangle<float> r (x0, y - nh * 0.5f, w, nh);
+            for (int k = -2; k <= 1; ++k)                    // the same note repeats every loop
+            {
+                const double rel = rel0 + (double) k * L;    // beats from now until this copy starts
+                if (rel > futureBeats + 0.5 || rel + dur < -pastBeats - 0.5) continue;
+                if (m.open && k >= 0) continue;              // an open note only exists in the past/present
 
-            const bool future = n.t0 > heard, past = end < heard, active = ! future && ! past;
-            float a;
-            Colour c = laneCol;
-            if (future)
-                a = 0.55f + 0.4f * jlimit (0.f, 1.f, 1.f - (float) ((n.t0 - heard) / viewFuture));
-            else if (active)
-            {
-                a = 1.f;
-                if (latest == nullptr || n.t0 > latest->t0) latest = &n;
-            }
-            else
-            {
-                a = std::pow (jlimit (0.f, 1.f, 1.f - (float) ((heard - end) / pastSecs)), 1.3f) * 0.42f;
-                c = c.withMultipliedBrightness (0.7f);
-            }
+                const float xs = playX - dir * (float) rel * ppb;
+                const float xe = playX - dir * (float) (rel + dur) * ppb;
+                const float w = jmax (std::abs (xs - xe), 11.f * s);
+                const float x0 = jmin (xs, xe), x1 = x0 + w;
+                Rectangle<float> r (x0, y - nh * 0.5f, w, nh);
 
-            if (a <= 0.01f) continue;
-            if (! past && glowK > 0.f)
-            {
-                g.setColour (c.withAlpha (a * 0.10f * glowK));
-                g.fillRoundedRectangle (r.expanded (4.f * s), rad + 4.f * s);
-                g.setColour (c.withAlpha (a * 0.16f * glowK));
-                g.fillRoundedRectangle (r.expanded (2.f * s), rad + 2.f * s);
-            }
-            g.setColour (c.withAlpha (a));
-            g.fillRoundedRectangle (r, rad);
+                const bool future = rel > 0.0, past = rel + dur < 0.0, active = ! future && ! past;
+                float a;
+                Colour c = laneCol;
+                if (future)      a = 0.30f + 0.14f * jlimit (0.f, 1.f, 1.f - (float) (rel / futureBeats));   // waiting: dim but visible
+                else if (active) { a = 1.f; if (rel > latest.rel) latest = { true, rel, m.midi, m.vel }; }  // being played: lit
+                else
+                {
+                    a = std::pow (jlimit (0.f, 1.f, 1.f - (float) (-(rel + dur) / pastBeats)), 1.3f) * 0.42f;
+                    c = c.withMultipliedBrightness (0.7f);
+                }
+                if (a <= 0.01f || x1 < viewL - 30.f || x0 > viewR + 30.f) continue;
 
-            if (active)   // note name while the white line is on the note
-            {
-                g.setColour (Colours::white.withAlpha (0.95f));
-                g.setFont (Font (FontOptions (8.5f * s, Font::bold)));
-                g.drawText (noteNameOf ((int) std::lround (n.midi)),
-                            Rectangle<float> (r.getCentreX() - 22.f * s, r.getY() - 14.f * s, 44.f * s, 12.f * s),
-                            Justification::centred, false);
-            }
+                if (! past && glowK > 0.f && (active || a > 0.2f))
+                {
+                    const float ga = active ? 1.f : 0.35f;
+                    g.setColour (c.withAlpha (a * 0.10f * glowK * ga));
+                    g.fillRoundedRectangle (r.expanded (4.f * s), rad + 4.f * s);
+                    g.setColour (c.withAlpha (a * 0.16f * glowK * ga));
+                    g.fillRoundedRectangle (r.expanded (2.f * s), rad + 2.f * s);
+                }
+                g.setColour (c.withAlpha (a));
+                g.fillRoundedRectangle (r, rad);
 
-            const double dt = future ? n.t0 - heard : active ? 0.0 : heard - end;
-            if (dt < 0.5 && ! active)
-            {
-                const float ma = 0.45f * (1.f - (float) (dt / 0.5));
-                glow (g, { playX, y }, 7.f * s, Colours::white, ma * 0.5f);
-                g.setColour (Colours::white.withAlpha (ma));
-                g.fillEllipse (playX - 2.f * s, y - 2.f * s, 4.f * s, 4.f * s);
+                if (active)   // note name while the white line is on the note
+                {
+                    g.setColour (Colours::white.withAlpha (0.95f));
+                    g.setFont (Font (FontOptions (8.5f * s, Font::bold)));
+                    g.drawText (noteNameOf ((int) std::lround (m.midi)),
+                                Rectangle<float> (r.getCentreX() - 22.f * s, r.getY() - 14.f * s, 44.f * s, 12.f * s),
+                                Justification::centred, false);
+                }
+                else
+                {
+                    const double dt = future ? rel : -(rel + dur);
+                    if (dt < 1.0)
+                    {
+                        const float ma = 0.4f * (1.f - (float) dt);
+                        glow (g, { playX, y }, 7.f * s, Colours::white, ma * 0.5f);
+                        g.setColour (Colours::white.withAlpha (ma));
+                        g.fillEllipse (playX - 2.f * s, y - 2.f * s, 4.f * s, 4.f * s);
+                    }
+                }
             }
         }
         g.restoreState();
 
-        if (latest != nullptr)
+        if (latest.set)
         {
-            const float y = mapY (latest->midi, yTop, yBot);
+            const float y = mapY (latest.midi, yTop, yBot);
             glow (g, { playX, y }, 14.f * s * glowK, laneCol, 0.8f);
             g.setColour (Colours::white);
             g.fillEllipse (playX - 3.f * s, y - 3.f * s, 6.f * s, 6.f * s);
             g.setColour (laneCol.brighter (0.2f));
             g.setFont (Font (FontOptions (7.5f * s, Font::bold)));
-            g.drawText (String (latest->vel), Rectangle<float> (playX + 7.f * s, y - 7.f * s, 24.f * s, 14.f * s), Justification::centredLeft, false);
+            g.drawText (String (latest.vel), Rectangle<float> (playX + 7.f * s, y - 7.f * s, 24.f * s, 14.f * s), Justification::centredLeft, false);
         }
     }
 
     // ---------- pulse strip at the bottom ----------
     {
+        // the Tap stamps time as seconds since 1970; ours is the machine's high-res clock
+        const int64_t epochOffsetSlots = (int64_t) std::llround ((Time::currentTimeMillis() * 0.001 - Time::getMillisecondCounterHiRes() * 0.001) * 100.0);
         const float wy = 0.865f * H, maxH = 0.032f * H, pitch = 3.f * s;
         for (float x = viewL; x <= viewR; x += pitch)
         {
@@ -730,7 +926,10 @@ void BeatVizEditor::paint (Graphics& g)
             const double t2 = heard - (double) dir * (double) (x + pitch - playX) / pps;
             const int64_t s0 = (int64_t) std::floor (jmin (t1, t2) * 100.0), s1 = jmin (s0 + 24, (int64_t) std::floor (jmax (t1, t2) * 100.0));
             float pk = 0.f;
-            for (int64_t sl = s0; sl <= s1; ++sl) pk = jmax (pk, proc.analyzer.getWave (sl));
+            if (tapActive)
+                for (int64_t sl = s0 + epochOffsetSlots; sl <= s1 + epochOffsetSlots; ++sl) pk = jmax (pk, tap.read (sl));
+            else
+                for (int64_t sl = s0; sl <= s1; ++sl) pk = jmax (pk, proc.analyzer.getWave (sl));
             const float h = std::pow (jmin (1.f, pk * 1.6f), 0.55f) * maxH + 0.8f * s;
             const bool upcoming = t1 > heard;
             const float al = upcoming ? 0.9f * (1.f - 0.65f * jlimit (0.f, 1.f, (float) ((t1 - heard) / viewFuture)))
@@ -748,6 +947,19 @@ void BeatVizEditor::paint (Graphics& g)
         vg.addColour (0.55, Colours::transparentBlack);
         g.setGradientFill (vg);
         g.fillAll();
+    }
+
+    // cinema bars
+    if (proc.getParam ("bars") > 0.5f)
+    {
+        const float bh = 0.065f * H;
+        g.setColour (Colours::black);
+        g.fillRect (0.f, 0.f, W, bh);
+        g.fillRect (0.f, H - bh, W, bh);
+        g.setGradientFill (ColourGradient (Colours::black.withAlpha (0.55f), 0.f, bh, Colours::transparentBlack, 0.f, bh + 22.f * s, false));
+        g.fillRect (0.f, bh, W, 22.f * s);
+        g.setGradientFill (ColourGradient (Colours::black.withAlpha (0.55f), 0.f, H - bh, Colours::transparentBlack, 0.f, H - bh - 22.f * s, false));
+        g.fillRect (0.f, H - bh - 22.f * s, W, 22.f * s);
     }
 
     // settings button

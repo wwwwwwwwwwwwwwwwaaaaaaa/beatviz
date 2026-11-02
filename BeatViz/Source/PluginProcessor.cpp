@@ -17,6 +17,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout BeatVizProcessor::createLayo
     for (auto& p : getPresets()) presetNames.add (p.name);
     l.add (std::make_unique<AudioParameterChoice> (ParameterID { "preset", 1 }, "Style", presetNames, 0));
     l.add (std::make_unique<AudioParameterFloat> (ParameterID { "glow", 1 }, "Glow", NormalisableRange<float> (0.2f, 2.f), 1.f));
+    l.add (std::make_unique<AudioParameterFloat> (ParameterID { "blur", 1 }, "Background blur", NormalisableRange<float> (0.f, 1.f), 0.7f));
+    l.add (std::make_unique<AudioParameterFloat> (ParameterID { "bgDim", 1 }, "Background darkness", NormalisableRange<float> (0.3f, 0.95f), 0.7f));
+    l.add (std::make_unique<AudioParameterBool> (ParameterID { "bars", 1 }, "Cinema bars", false));
+    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "loopBars", 1 }, "Loop length",
+                                                   StringArray { "Auto", "1 bar", "2 bars", "4 bars", "8 bars", "16 bars" }, 0));
     l.add (std::make_unique<AudioParameterChoice> (ParameterID { "dir", 1 }, "Scroll direction",
                                                    StringArray { "Left to right", "Right to left" }, 0));
 
@@ -52,30 +57,62 @@ void BeatVizProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
 {
     juce::ScopedNoDenormals noDenormals;
     buffer.clear();                                   // this plugin makes no sound
+    const int n = buffer.getNumSamples();
 
+    // ---- where are we in the song? ----
+    double bpm = hostBpm.load(), ppq0 = -1.0;
+    bool playing = false;
+    int tsNum = 4;
     if (auto* ph = getPlayHead())
         if (auto pos = ph->getPosition())
-            if (auto bpm = pos->getBpm())
-                hostBpm.store (*bpm);
+        {
+            if (auto b = pos->getBpm()) { bpm = *b; hostBpm.store (bpm); }
+            if (auto q = pos->getPpqPosition()) ppq0 = *q;
+            playing = pos->getIsPlaying();
+            if (auto ts = pos->getTimeSignature()) tsNum = juce::jmax (1, ts->numerator);
+        }
+    if (bpm <= 0.0) bpm = 120.0;
+    const double wall0 = juce::Time::getMillisecondCounterHiRes() * 0.001;
+    const bool havePpq = ppq0 >= 0.0;
+    if (! havePpq) ppq0 = wall0 * bpm / 60.0;          // no song position from the host: use a free-running clock
+    hostPpq.store (ppq0);
+    hostWall.store (wall0);
+    hostPlaying.store (playing || ! havePpq);
+    beatsPerBar.store (tsNum);
+
+    // watch for the song position jumping back: that is the pattern/loop length
+    if (havePpq && playing)
+    {
+        if (lastPpq >= 0.0 && ppq0 < lastPpq - 0.5)
+        {
+            if (haveCycle)
+            {
+                const double bars = juce::jmax (1.0, std::round ((lastPpq - cycleStart) / (double) tsNum));
+                loopAuto.store (bars * (double) tsNum);
+            }
+            cycleStart = ppq0;
+            haveCycle = true;
+        }
+        lastPpq = ppq0 + (double) n / sr * bpm / 60.0;
+    }
+    else { lastPpq = -1.0; haveCycle = false; }
 
     static const char* chIds[4] = { "ch0", "ch1", "ch2", "ch3" };
     int chSel[4];
     for (int i = 0; i < 4; ++i) chSel[i] = (int) getParam (chIds[i]);
 
-    // all timestamps use the wall clock so the display keeps scrolling even if FL pauses this plugin
-    const double base = juce::Time::getMillisecondCounterHiRes() * 0.001;
-
     auto laneFor = [&] (int ch)
     {
-        for (int i = 0; i < 4; ++i) if (chSel[i] == ch) return i;       // exact channel match first
+        for (int i = 0; i < 4; ++i) if (chSel[i] == ch) return i;       // exact colour match first
         for (int i = 0; i < 4; ++i) if (chSel[i] == 0) return i;        // then a tab set to "Any"
         return -1;
     };
-    auto endNote = [&] (int ch0, int note, double t)
+    auto beatAt = [&] (int pos) { return ppq0 + (double) pos / sr * bpm / 60.0; };
+    auto endNote = [&] (int ch0, int note, double beat)
     {
         if (openId[ch0][note] != 0)
         {
-            analyzer.noteEnd (openLane[ch0][note], openId[ch0][note], t, note);
+            analyzer.noteEnd (openLane[ch0][note], openId[ch0][note], beat, note);
             openId[ch0][note] = 0;
         }
     };
@@ -83,24 +120,24 @@ void BeatVizProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     for (const auto meta : midi)
     {
         const auto m = meta.getMessage();
-        const double t = base + (double) meta.samplePosition / sr;
+        const double beat = beatAt (meta.samplePosition);
         if (m.isNoteOn())
         {
             const int ch0 = m.getChannel() - 1, note = m.getNoteNumber();
             const int lane = laneFor (m.getChannel());
             if (lane < 0) continue;
-            endNote (ch0, note, t);
+            endNote (ch0, note, beat);
             const int id = analyzer.newNoteId();
             openId[ch0][note] = id;
             openLane[ch0][note] = lane;
-            analyzer.noteOn (lane, id, t, note, m.getVelocity());
+            analyzer.noteOn (lane, id, beat, wall0 + (double) meta.samplePosition / sr, note, m.getVelocity());
         }
         else if (m.isNoteOff())
-            endNote (m.getChannel() - 1, m.getNoteNumber(), t);
+            endNote (m.getChannel() - 1, m.getNoteNumber(), beat);
         else if (m.isAllNotesOff() || m.isAllSoundOff())
             for (int c = 0; c < 16; ++c)
-                for (int n = 0; n < 128; ++n)
-                    endNote (c, n, t);
+                for (int nn = 0; nn < 128; ++nn)
+                    endNote (c, nn, beat);
     }
 }
 
@@ -119,4 +156,3 @@ void BeatVizProcessor::setStateInformation (const void* data, int size)
             apvts.replaceState (juce::ValueTree::fromXml (*xml));
 }
 
-juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new BeatVizProcessor(); }
