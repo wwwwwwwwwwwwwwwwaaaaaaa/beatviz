@@ -46,8 +46,7 @@ public:
     std::atomic<double> loopAuto { 0.0 };       // loop length in beats found by watching the song position jump back
 
 private:
-    int openId[16][128] {};
-    int openLane[16][128] {};
+    int openId[16][128][4] {};      // note id per channel / note / tab (0 = not playing)
     double sr = 44100.0;
     double lastPpq = -1.0, cycleStart = 0.0;
     bool haveCycle = false;

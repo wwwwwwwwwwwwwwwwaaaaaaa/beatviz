@@ -15,6 +15,7 @@ public:
 
     void updateNow();                 // called by the timer (public so tests can drive it)
     void openSettings (int page);     // 0 = Tabs, 1 = Notes, 2 = Look
+    void fitToNotes();                // set every tab's note range to where its notes really are
 
 private:
     // a note the plugin remembers: where in the loop it starts (phase), how long, which tab
@@ -30,6 +31,7 @@ private:
     void setPage (int);
     void attachNoteSliders();
     float mapY (float midi, float yTop, float yBot) const;
+    float winLo = 48.f, winSpan = 24.f;       // pitch window used for drawing this frame
     double nowInput() const;
     juce::String keyText() const;
     juce::Colour baseColour() const;
@@ -42,7 +44,8 @@ private:
     std::vector<MemNote> mem;
     double loopLenBeats() const;
     double nowBeats() const;
-    double lastLoopLen = 0.0, lastPhase = 0.0, nowBeat = 0.0;
+    double lastLoopLen = 0.0, lastPhase = 0.0, nowBeat = 0.0, smoothBeat = 0.0, lastFrameWall = 0.0;
+    bool smoothInit = false;
     int loopCounter = 0;
     std::vector<Particle> parts;
     juce::Random rng;
@@ -75,12 +78,15 @@ private:
     // page 1: Notes
     juce::Label hintNotes, lEditing, lLo, lSpan, lUp, lSpread, lLoop, lLearned;
     juce::ComboBox loopBox;
+    juce::TextButton fitBtn { "Fit to my notes" };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> loopAtt;
     juce::Slider loS, spanS, upS, spreadS;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> loAtt, spanAtt, upAtt, spreadAtt;
 
     // page 2: Look
-    juce::Label hintLook, lTitle, lPreset, lGlow, lDir;
+    juce::Label hintLook, lTitle, lPreset, lGlow, lDir, lView;
+    juce::ComboBox viewBox;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> viewAtt;
     juce::ComboBox dirBox;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> dirAtt;
     juce::TextEditor titleEd;

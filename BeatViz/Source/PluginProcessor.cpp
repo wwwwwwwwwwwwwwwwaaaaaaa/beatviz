@@ -22,6 +22,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout BeatVizProcessor::createLayo
     l.add (std::make_unique<AudioParameterBool> (ParameterID { "bars", 1 }, "Cinema bars", false));
     l.add (std::make_unique<AudioParameterChoice> (ParameterID { "loopBars", 1 }, "Loop length",
                                                    StringArray { "Auto", "1 bar", "2 bars", "4 bars", "8 bars", "16 bars" }, 0));
+    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "view", 1 }, "Notes shown",
+                                                   StringArray { "All tabs together", "Selected tab only" }, 0));
     l.add (std::make_unique<AudioParameterChoice> (ParameterID { "dir", 1 }, "Scroll direction",
                                                    StringArray { "Left to right", "Right to left" }, 0));
 
@@ -101,20 +103,23 @@ void BeatVizProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     int chSel[4];
     for (int i = 0; i < 4; ++i) chSel[i] = (int) getParam (chIds[i]);
 
-    auto laneFor = [&] (int ch)
+    // which tabs listen to this note colour? every tab set to it gets the note; if none, tabs set to "Any" do
+    auto lanesFor = [&] (int ch)
     {
-        for (int i = 0; i < 4; ++i) if (chSel[i] == ch) return i;       // exact colour match first
-        for (int i = 0; i < 4; ++i) if (chSel[i] == 0) return i;        // then a tab set to "Any"
-        return -1;
+        int mask = 0;
+        for (int i = 0; i < 4; ++i) if (chSel[i] == ch) mask |= 1 << i;
+        if (mask == 0) for (int i = 0; i < 4; ++i) if (chSel[i] == 0) mask |= 1 << i;
+        return mask;
     };
     auto beatAt = [&] (int pos) { return ppq0 + (double) pos / sr * bpm / 60.0; };
     auto endNote = [&] (int ch0, int note, double beat)
     {
-        if (openId[ch0][note] != 0)
-        {
-            analyzer.noteEnd (openLane[ch0][note], openId[ch0][note], beat, note);
-            openId[ch0][note] = 0;
-        }
+        for (int lane = 0; lane < 4; ++lane)
+            if (openId[ch0][note][lane] != 0)
+            {
+                analyzer.noteEnd (lane, openId[ch0][note][lane], beat, note);
+                openId[ch0][note][lane] = 0;
+            }
     };
 
     for (const auto meta : midi)
@@ -124,13 +129,16 @@ void BeatVizProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         if (m.isNoteOn())
         {
             const int ch0 = m.getChannel() - 1, note = m.getNoteNumber();
-            const int lane = laneFor (m.getChannel());
-            if (lane < 0) continue;
+            const int mask = lanesFor (m.getChannel());
+            if (mask == 0) continue;
             endNote (ch0, note, beat);
-            const int id = analyzer.newNoteId();
-            openId[ch0][note] = id;
-            openLane[ch0][note] = lane;
-            analyzer.noteOn (lane, id, beat, wall0 + (double) meta.samplePosition / sr, note, m.getVelocity());
+            for (int lane = 0; lane < 4; ++lane)
+                if (mask & (1 << lane))
+                {
+                    const int id = analyzer.newNoteId();
+                    openId[ch0][note][lane] = id;
+                    analyzer.noteOn (lane, id, beat, wall0 + (double) meta.samplePosition / sr, note, m.getVelocity());
+                }
         }
         else if (m.isNoteOff())
             endNote (m.getChannel() - 1, m.getNoteNumber(), beat);

@@ -25,7 +25,7 @@ namespace
     String noteNameOf (int midi)
     {
         static const char* n[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
-        return String (n[((midi % 12) + 12) % 12]) + String (midi / 12 - 1);
+        return String (n[((midi % 12) + 12) % 12]) + String (midi / 12);       // FL Studio names MIDI note 60 'C5'
     }
 
     struct Picker : public ColourSelector, private ChangeListener
@@ -181,10 +181,13 @@ BeatVizEditor::BeatVizEditor (BeatVizProcessor& p) : AudioProcessorEditor (&p), 
     for (size_t i = 0; i < 4; ++i) { pageComps[0].push_back (&laneLbl[i]); pageComps[0].push_back (&laneEd[i]); pageComps[0].push_back (&showBtn[i]); pageComps[0].push_back (&chBox[i]); }
 
     // ---- page 1: Notes ----
-    label (hintNotes, "Click a tab at the top of the visualiser to choose it. Notes never move by themselves. "
-                      "After one pass through your pattern, BeatViz remembers it and shows the notes ahead of time. "
-                      "Set Loop length to your pattern length.", true);
-    label (lLoop, "Loop length"); label (lLearned, "");
+    label (hintNotes, "Press \"Fit to my notes\" once your notes have played: it sets every tab's note range to where your notes really are. "
+                      "BeatViz remembers your pattern after one pass and shows it ahead of time. Set Loop length to your pattern length.", true);
+    label (lLoop, "Loop length"); label (lLearned, "", true);
+    fitBtn.setColour (TextButton::buttonColourId, Colour (0xff1a1a1f));
+    fitBtn.setColour (TextButton::textColourOffId, Colours::white);
+    fitBtn.onClick = [this] { fitToNotes(); };
+    addChildComponent (fitBtn);
     {
         StringArray bars { "Auto", "1 bar", "2 bars", "4 bars", "8 bars", "16 bars" };
         loopBox.addItemList (bars, 1);
@@ -203,10 +206,13 @@ BeatVizEditor::BeatVizEditor (BeatVizProcessor& p) : AudioProcessorEditor (&p), 
     upS.textFromValueFunction     = [] (double v) { return String (roundToInt (-v * 100.0)) + " %"; };
     spreadS.textFromValueFunction = [] (double v) { return String (v, 1) + "x"; };
     upS.updateText(); spreadS.updateText();
-    pageComps[1] = { &hintNotes, &lEditing, &lLo, &loS, &lSpan, &spanS, &lUp, &upS, &lSpread, &spreadS, &lLoop, &loopBox, &lLearned };
+    pageComps[1] = { &hintNotes, &lEditing, &lLo, &loS, &lSpan, &spanS, &lUp, &upS, &lSpread, &spreadS, &lLoop, &loopBox, &lLearned, &fitBtn };
 
     // ---- page 2: Look ----
-    label (lTitle, "Title"); label (lPreset, "Style"); label (lGlow, "Glow"); label (lDir, "Notes scroll");
+    label (lTitle, "Title"); label (lPreset, "Style"); label (lGlow, "Glow"); label (lDir, "Notes scroll"); label (lView, "Notes shown");
+    viewBox.addItemList (StringArray { "All tabs together", "Selected tab only" }, 1);
+    combo (viewBox);
+    viewAtt = std::make_unique<AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, "view", viewBox);
     dirBox.addItemList (StringArray { "Left to right", "Right to left" }, 1);
     combo (dirBox);
     dirAtt = std::make_unique<AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, "dir", dirBox);
@@ -226,8 +232,8 @@ BeatVizEditor::BeatVizEditor (BeatVizProcessor& p) : AudioProcessorEditor (&p), 
         b->setColour (TextButton::textColourOffId, Colours::white);
         addChildComponent (*b);
     }
-    label (hintLook, "Changing the style resets tab names and note positions to that style's defaults.", true);
-    pageComps[2] = { &lTitle, &titleEd, &lPreset, &presetBox, &lGlow, &glowS, &lDir, &dirBox, &hintLook };
+    label (hintLook, "All tabs together draws every visible tab at once, each in its own colour, on one shared pitch scale. Changing the style resets tab names and note positions to that style's defaults.", true);
+    pageComps[2] = { &lTitle, &titleEd, &lPreset, &presetBox, &lGlow, &glowS, &lDir, &dirBox, &lView, &viewBox, &hintLook };
 
     // ---- page 3: Backdrop ----
     label (lColour, "Colour"); label (lBlur, "Blur"); label (lDim, "Darkness"); label (lBars, "Cinema bars"); label (lWaveSrc, "Waveform");
@@ -417,8 +423,12 @@ void BeatVizEditor::resized()
     // page 1: notes
     {
         auto copy = r;
-        hintNotes.setBounds (copy.removeFromTop (rh * 3 + rh / 2));
-        lEditing.setBounds (copy.removeFromTop (rh));
+        hintNotes.setBounds (copy.removeFromTop (rh * 2));
+        {
+            auto x = copy.removeFromTop (rh).reduced (0, 3);
+            fitBtn.setBounds (x.removeFromRight ((int) (x.getWidth() * 0.42f)));
+            lEditing.setBounds (x);
+        }
         auto row = [&] (Label& l, Component& c)
         {
             auto a = copy.removeFromTop (rh).reduced (0, 3);
@@ -426,7 +436,7 @@ void BeatVizEditor::resized()
             c.setBounds (a);
         };
         row (lLo, loS); row (lSpan, spanS); row (lUp, upS); row (lSpread, spreadS); row (lLoop, loopBox);
-        lLearned.setBounds (copy.removeFromTop (rh));
+        lLearned.setBounds (copy.removeFromTop (rh + rh / 2));
     }
 
     // page 2: look
@@ -438,7 +448,7 @@ void BeatVizEditor::resized()
             l.setBounds (x.removeFromLeft (lw));
             c.setBounds (x);
         };
-        row (lTitle, titleEd); row (lPreset, presetBox); row (lGlow, glowS); row (lDir, dirBox);
+        row (lTitle, titleEd); row (lPreset, presetBox); row (lGlow, glowS); row (lDir, dirBox); row (lView, viewBox);
         copy.removeFromTop (rh / 2);
         hintLook.setBounds (copy.removeFromTop (rh * 2));
     }
@@ -482,6 +492,21 @@ void BeatVizEditor::mouseDown (const MouseEvent& e)
     if (panelOpen && panelRect.contains (pt)) return;
     for (size_t i = 0; i < 4; ++i)
         if (! tabRects[i].isEmpty() && tabRects[i].expanded (3.f).contains (pt)) { selLane = (int) i; return; }
+}
+
+void BeatVizEditor::fitToNotes()
+{
+    for (int i = 0; i < 4; ++i)
+    {
+        float lo = 1000.f, hi = -1000.f;
+        for (auto& m : mem) if (m.lane == i) { lo = jmin (lo, m.midi); hi = jmax (hi, m.midi); }
+        if (hi < lo) continue;
+        lo = jmax (0.f, std::floor (lo) - 1.f);
+        hi = std::ceil (hi) + 1.f;
+        const float span = jlimit (6.f, 60.f, jmax (12.f, hi - lo));
+        if (auto* pl = proc.apvts.getParameter ("lo" + String (i)))   pl->setValueNotifyingHost (pl->convertTo0to1 (lo));
+        if (auto* ps = proc.apvts.getParameter ("span" + String (i))) ps->setValueNotifyingHost (ps->convertTo0to1 (span));
+    }
 }
 
 double BeatVizEditor::loopLenBeats() const
@@ -561,7 +586,16 @@ void BeatVizEditor::updateNow()
     const double L = loopLenBeats();
     if (std::abs (L - lastLoopLen) > 1e-6) { mem.clear(); lastLoopLen = L; }
     nowIn = nowInput();
-    nowBeat = nowBeats();
+    {
+        // FL hands us the song position in bursts; follow it smoothly instead of jumping with every block
+        const double target = nowBeats();
+        double bpm = proc.hostBpm.load(); if (bpm <= 0.0) bpm = 120.0;
+        const double dtF = lastFrameWall > 0.0 ? jlimit (0.0, 0.2, nowIn - lastFrameWall) : 0.0;
+        lastFrameWall = nowIn;
+        if (! smoothInit || ! proc.hostPlaying.load() || std::abs (target - smoothBeat) > 2.0) { smoothBeat = target; smoothInit = true; }
+        else { smoothBeat += dtF * bpm / 60.0; smoothBeat += (target - smoothBeat) * 0.12; }
+        nowBeat = smoothBeat;
+    }
     const double phaseNow = std::fmod (std::fmod (nowBeat, L) + L, L);
     if (phaseNow < lastPhase - L * 0.5) ++loopCounter;                  // wrapped around: a new pass
     lastPhase = phaseNow;
@@ -592,11 +626,18 @@ void BeatVizEditor::updateNow()
                 for (auto& m : mem)
                     if (m.id == e.id && m.open)
                     {
-                        m.dur = jmax (0.05, e.t - m.absStart);
+                        double d = e.t - m.absStart;
+                        if (d < 0.0) d += L;                      // the note crossed the loop point
+                        m.dur = jlimit (0.05, L, d);
                         m.open = false;
                         break;
                     }
         }
+
+    // never leave a note hanging open (lost note-off, transport stopped)
+    for (auto& m : mem)
+        if (m.open && (nowBeat - m.absStart > L || ! proc.hostPlaying.load()))
+        { m.dur = jlimit (0.05, L, nowBeat - m.absStart); if (m.dur < 0.05) m.dur = 0.05; m.open = false; }
 
     // forget notes that were deleted from the pattern (not heard for two passes)
     mem.erase (std::remove_if (mem.begin(), mem.end(), [this] (const MemNote& m) { return ! m.open && loopCounter - m.lastLoop >= 2; }),
@@ -609,8 +650,11 @@ void BeatVizEditor::updateNow()
     {
         int cnt = 0;
         for (auto& m : mem) if (m.lane == selLane) ++cnt;
-        lLearned.setText (cnt == 0 ? String ("Nothing learned yet on this tab")
-                                   : "Remembered " + String (cnt) + " notes on this tab (loop " + String (L / (double) proc.beatsPerBar.load(), 1) + " bars)",
+        const bool manual = (int) proc.getParam ("loopBars") > 0;
+        lLearned.setText ((cnt == 0 ? String ("Nothing learned yet on this tab") : "Remembered " + String (cnt) + " notes on this tab")
+                              + "\nFL says: position " + String (proc.hostPpq.load(), 1) + " beats, " + String (roundToInt (proc.hostBpm.load()))
+                              + " BPM, " + (proc.hostPlaying.load() ? "playing" : "stopped") + ". Loop " + String (L, 1) + " beats"
+                              + (manual ? " (manual)" : proc.loopAuto.load() > 0.0 ? " (auto)" : " (auto: guessing)"),
                           dontSendNotification);
     }
 
@@ -648,9 +692,7 @@ void BeatVizEditor::updateNow()
 float BeatVizEditor::mapY (float midi, float yTop, float yBot) const
 {
     // fixed window: lowest note at the bottom, lowest + range at the top. Never changes by itself.
-    const float lo = proc.getParam ("lo" + String (selLane));
-    const float span = jmax (1.f, proc.getParam ("span" + String (selLane)));
-    const float t = jlimit (0.f, 1.f, (midi - lo) / span);
+    const float t = jlimit (0.f, 1.f, (midi - winLo) / jmax (1.f, winSpan));
     return yBot - t * (yBot - yTop);
 }
 
@@ -827,20 +869,34 @@ void BeatVizEditor::paint (Graphics& g)
     const float viewL = jmin (futX, pastX), viewR = jmax (futX, pastX);
     const double pastSecs = (double) (pastW / pps);
     {
-        const float cy = (0.39f + proc.getParam ("noteY")) * H, half = 0.09f * H * proc.getParam ("noteSpread");
+        const float cy = (0.39f + proc.getParam ("noteY")) * H, half = 0.09f * H * proc.getParam ("noteSpread") * (proc.getParam ("view") < 0.5f ? 1.5f : 1.f);
         const float yTop = cy - half, yBot = cy + half, nh = P.noteH * s, rad = P.noteRadius * s;
-        const Colour laneCol (P.lanes[(size_t) selLane].colour);
+        const bool viewAll = proc.getParam ("view") < 0.5f;
+        {   // pitch window for this frame: one tab's own window, or the union of all visible tabs
+            float lo = 1000.f, hi = -1000.f;
+            for (int i = 0; i < 4; ++i)
+            {
+                if (viewAll ? ! laneVisible (i) : i != selLane) continue;
+                const float l0 = proc.getParam ("lo" + String (i)), sp = proc.getParam ("span" + String (i));
+                lo = jmin (lo, l0); hi = jmax (hi, l0 + sp);
+            }
+            if (hi < lo) { lo = proc.getParam ("lo" + String (selLane)); hi = lo + proc.getParam ("span" + String (selLane)); }
+            winLo = lo; winSpan = hi - lo;
+        }
         const double L = loopLenBeats();
         const double curPh = std::fmod (std::fmod (nowBeat, L) + L, L);
-        struct Latest { bool set = false; double rel = -1e9; float midi = 0.f; int vel = 0; } latest;
+        struct Latest { bool set = false; double rel = -1e9; float midi = 0.f; int vel = 0; } latest[4];
 
         g.saveState();
         g.reduceClipRegion (Rectangle<float> (viewL - 4.f * s, 0.f, viewR - viewL + 8.f * s, H).toNearestInt());
 
         for (auto& m : mem)
         {
-            if (m.lane != selLane) continue;
-            const double dur = m.open ? jmax (0.05, nowBeat - m.absStart) : m.dur;
+            if (viewAll ? ! laneVisible (m.lane) : m.lane != selLane) continue;
+            const Colour laneCol (P.lanes[(size_t) m.lane].colour);
+            double dur = m.open ? nowBeat - m.absStart : m.dur;
+            if (dur < 0.0) dur += L;
+            dur = jlimit (0.05, L, dur);
             double rel0 = std::fmod (m.phase - curPh, L);
             if (rel0 < 0.0) rel0 += L;                       // 0 .. L : how many beats until it starts
             const float y = mapY (m.midi, yTop, yBot);
@@ -861,7 +917,7 @@ void BeatVizEditor::paint (Graphics& g)
                 float a;
                 Colour c = laneCol;
                 if (future)      a = 0.30f + 0.14f * jlimit (0.f, 1.f, 1.f - (float) (rel / futureBeats));   // waiting: dim but visible
-                else if (active) { a = 1.f; if (rel > latest.rel) latest = { true, rel, m.midi, m.vel }; }  // being played: lit
+                else if (active) { a = 1.f; if (rel > latest[m.lane].rel) latest[m.lane] = { true, rel, m.midi, m.vel }; }  // being played: lit
                 else
                 {
                     a = std::pow (jlimit (0.f, 1.f, 1.f - (float) (-(rel + dur) / pastBeats)), 1.3f) * 0.42f;
@@ -903,16 +959,18 @@ void BeatVizEditor::paint (Graphics& g)
         }
         g.restoreState();
 
-        if (latest.set)
-        {
-            const float y = mapY (latest.midi, yTop, yBot);
-            glow (g, { playX, y }, 14.f * s * glowK, laneCol, 0.8f);
-            g.setColour (Colours::white);
-            g.fillEllipse (playX - 3.f * s, y - 3.f * s, 6.f * s, 6.f * s);
-            g.setColour (laneCol.brighter (0.2f));
-            g.setFont (Font (FontOptions (7.5f * s, Font::bold)));
-            g.drawText (String (latest.vel), Rectangle<float> (playX + 7.f * s, y - 7.f * s, 24.f * s, 14.f * s), Justification::centredLeft, false);
-        }
+        for (int li = 0; li < 4; ++li)
+            if (latest[li].set)
+            {
+                const Colour lc (P.lanes[(size_t) li].colour);
+                const float y = mapY (latest[li].midi, yTop, yBot);
+                glow (g, { playX, y }, 14.f * s * glowK, lc, 0.8f);
+                g.setColour (Colours::white);
+                g.fillEllipse (playX - 3.f * s, y - 3.f * s, 6.f * s, 6.f * s);
+                g.setColour (lc.brighter (0.2f));
+                g.setFont (Font (FontOptions (7.5f * s, Font::bold)));
+                g.drawText (String (latest[li].vel), Rectangle<float> (playX + 7.f * s, y - 7.f * s, 24.f * s, 14.f * s), Justification::centredLeft, false);
+            }
     }
 
     // ---------- pulse strip at the bottom ----------
