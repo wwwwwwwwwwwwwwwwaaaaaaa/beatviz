@@ -17,16 +17,20 @@ Two small plugins come out of the build, in the same folder:
 ## Use it
 1. Channel Rack: **+** -> **BeatViz MIDI**. Mixer: put **BeatViz Tap** on the Master track.
 2. In BeatViz MIDI's piano roll, paste the notes you want to see. Use FL's **note colour number**
-   (the 1-16 grid at the top-left of the piano roll; select notes first, then pick a number) to send
-   them to a tab: number 1 -> Tab 1, 2 -> Tab 2 ...
-3. Press play. The first time through your pattern the notes appear as they play; BeatViz remembers them,
-   so from the second pass on they are already there (dim) and light up when the white line reaches them.
-   Set **Notes -> Loop length** to your pattern length (or leave Auto).
-4. Round menu button (bottom-right):
-   * **Tabs**: names (FL doesn't share pattern names), Show/hide, note colour number per tab.
-   * **Notes**: lowest note, height, move up/down, spread, loop length. Notes never move by themselves.
-   * **Look**: title, style (Ginseng / Ambient / Opium-Darktrap), glow, scroll direction.
-   * **Backdrop**: colour picker, blur, darkness, cinema bars, background/centre pictures.
+   (the 1-16 grid at the top-left of the piano roll; select notes first, then pick a number) to separate
+   instruments: e.g. melody = 1, 808 = 2, chords = 3.
+3. Press play, open the round menu button (bottom-right) -> **Tabs** -> **Auto-assign tabs**.
+   FL doesn't let plugins see the Channel Rack, so BeatViz lists the note colours that actually sent notes
+   ("Note colours heard: 1 (8), 2 (3) ...") and gives your tabs those colours in one click. You can have up to 8 tabs.
+4. The first time through your pattern the notes appear as they play; BeatViz remembers them, so afterwards the next
+   few beats are already there (dim) and light up when the white line reaches them.
+
+## The menu
+* **Tabs**: names (FL doesn't share pattern names), Show/hide, note colour number per tab, Auto-assign.
+* **Notes**: pick the tab to edit (list), **Fit to my notes**, lowest note / height / move up-down / spread,
+  how many beats **ahead** to preview and how long the **trail** is, loop length.
+* **Look**: title, style (Ginseng / Ambient / Opium-Darktrap), glow, scroll direction, show all tabs or just one.
+* **Backdrop**: colour picker, blur, darkness, cinema bars, background/centre pictures.
 
 ## Good to know
 * FL only sends a note when it plays, so notes can't be shown before BeatViz has heard the pattern once.

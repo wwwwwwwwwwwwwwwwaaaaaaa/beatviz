@@ -8,6 +8,7 @@ class BeatVizProcessor : public juce::AudioProcessor
 {
 public:
     BeatVizProcessor();
+    void clearSeen() { for (auto& c : seenCount) c.store (0); }
     ~BeatVizProcessor() override = default;
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
@@ -43,10 +44,11 @@ public:
     std::atomic<double> hostWall { 0.0 };       // wall clock (s) when that block started
     std::atomic<bool> hostPlaying { false };
     std::atomic<int> beatsPerBar { 4 };
-    std::atomic<double> loopAuto { 0.0 };       // loop length in beats found by watching the song position jump back
+    std::atomic<double> loopAuto { 0.0 };
+    std::array<std::atomic<int>, 16> seenCount;   // notes heard per note colour (1..16 -> index 0..15)       // loop length in beats found by watching the song position jump back
 
 private:
-    int openId[16][128][4] {};      // note id per channel / note / tab (0 = not playing)
+    int openId[16][128][kLanes] {};      // note id per channel / note / tab (0 = not playing)
     double sr = 44100.0;
     double lastPpq = -1.0, cycleStart = 0.0;
     bool haveCycle = false;

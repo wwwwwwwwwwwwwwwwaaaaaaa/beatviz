@@ -120,19 +120,25 @@ int main()
 
     // pass 1: Ginseng, plain; loop length auto
     setP (proc, "preset", 0);
-    setP (proc, "ch3", 1);        // tab 4 listens to colour 1 as well as tab 1
+    // like a real session: the tabs point at colours that never send anything, until Auto-assign fixes it
+    setP (proc, "ch0", 6); setP (proc, "ch1", 11); setP (proc, "ch2", 3); setP (proc, "ch3", 15);
     {
         std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
         ed->setSize (501, 892);
         auto* e = dynamic_cast<BeatVizEditor*> (ed.get());
         e->updateNow();
         std::printf ("start: lo0=%.0f span0=%.0f\n", proc.getParam ("lo0"), proc.getParam ("span0"));
-        run (2.0, e);                                 // less than one pass: nothing learned yet
+        run (1.5, e);
+        e->openSettings (0); e->updateNow(); snap (*ed, "preview_tabs_before.png");
+        e->pressAutoAssign(); e->closeSettings();   // one click: tabs follow the colours that were heard
+        run (0.5, e);
         std::printf ("after 2s: lo0=%.0f span0=%.0f\n", proc.getParam ("lo0"), proc.getParam ("span0"));
         snap (*ed, "preview_first.png");
         run (9.0, e);                                 // a few passes: pattern learned
         std::printf ("after learn: lo0=%.0f span0=%.0f\n", proc.getParam ("lo0"), proc.getParam ("span0"));
         snap (*ed, "preview_learned.png");
+        e->debugDump();
+        for (int f = 0; f < 8; ++f) { run (0.1, e); snap (*ed, "frame_" + juce::String (f) + ".png"); }
         e->fitToNotes(); run (1.0, e); snap (*ed, "preview_fit.png");
         for (int pg = 1; pg < 4; ++pg) {
             std::printf ("page %d: lo0=%.0f span0=%.0f\n", pg, proc.getParam ("lo0"), proc.getParam ("span0")); e->openSettings (pg); e->updateNow(); snap (*ed, "preview_page" + juce::String (pg) + ".png"); }

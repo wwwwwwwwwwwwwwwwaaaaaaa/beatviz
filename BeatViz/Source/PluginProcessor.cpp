@@ -6,6 +6,7 @@ BeatVizProcessor::BeatVizProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "STATE", createLayout())
 {
+    clearSeen();
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout BeatVizProcessor::createLayout()
@@ -29,15 +30,17 @@ juce::AudioProcessorValueTreeState::ParameterLayout BeatVizProcessor::createLayo
 
     StringArray chans { "Any" };
     for (int c = 1; c <= 16; ++c) chans.add (String (c));
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < kLanes; ++i)
     {
         l.add (std::make_unique<AudioParameterChoice> (ParameterID { "ch" + String (i), 1 }, "Tab " + String (i + 1) + " MIDI channel", chans, i + 1));
-        l.add (std::make_unique<AudioParameterBool> (ParameterID { "show" + String (i), 1 }, "Show tab " + String (i + 1), true));
+        l.add (std::make_unique<AudioParameterBool> (ParameterID { "show" + String (i), 1 }, "Show tab " + String (i + 1), i < 4));
         l.add (std::make_unique<AudioParameterFloat> (ParameterID { "lo" + String (i), 1 }, "Tab " + String (i + 1) + " lowest note",
                                                       NormalisableRange<float> (0.f, 108.f, 1.f), (float) getPresets()[0].pitchLo[(size_t) i]));
         l.add (std::make_unique<AudioParameterFloat> (ParameterID { "span" + String (i), 1 }, "Tab " + String (i + 1) + " note range",
                                                       NormalisableRange<float> (6.f, 60.f, 1.f), 24.f));
     }
+    l.add (std::make_unique<AudioParameterFloat> (ParameterID { "ahead", 1 }, "Preview (beats ahead)", NormalisableRange<float> (0.f, 6.f, 0.5f), 3.f));
+    l.add (std::make_unique<AudioParameterFloat> (ParameterID { "trail", 1 }, "Trail (beats)", NormalisableRange<float> (1.f, 7.f, 0.5f), 4.f));
     l.add (std::make_unique<AudioParameterFloat> (ParameterID { "noteY", 1 }, "Notes up/down", NormalisableRange<float> (-0.3f, 0.3f), 0.f));
     l.add (std::make_unique<AudioParameterFloat> (ParameterID { "noteSpread", 1 }, "Notes spread", NormalisableRange<float> (0.4f, 2.f), 1.f));
     return l;
@@ -99,22 +102,22 @@ void BeatVizProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     }
     else { lastPpq = -1.0; haveCycle = false; }
 
-    static const char* chIds[4] = { "ch0", "ch1", "ch2", "ch3" };
-    int chSel[4];
-    for (int i = 0; i < 4; ++i) chSel[i] = (int) getParam (chIds[i]);
+    static const char* chIds[kLanes] = { "ch0", "ch1", "ch2", "ch3", "ch4", "ch5", "ch6", "ch7" };
+    int chSel[kLanes];
+    for (int i = 0; i < kLanes; ++i) chSel[i] = (int) getParam (chIds[i]);
 
     // which tabs listen to this note colour? every tab set to it gets the note; if none, tabs set to "Any" do
     auto lanesFor = [&] (int ch)
     {
         int mask = 0;
-        for (int i = 0; i < 4; ++i) if (chSel[i] == ch) mask |= 1 << i;
-        if (mask == 0) for (int i = 0; i < 4; ++i) if (chSel[i] == 0) mask |= 1 << i;
+        for (int i = 0; i < kLanes; ++i) if (chSel[i] == ch) mask |= 1 << i;
+        if (mask == 0) for (int i = 0; i < kLanes; ++i) if (chSel[i] == 0) mask |= 1 << i;
         return mask;
     };
     auto beatAt = [&] (int pos) { return ppq0 + (double) pos / sr * bpm / 60.0; };
     auto endNote = [&] (int ch0, int note, double beat)
     {
-        for (int lane = 0; lane < 4; ++lane)
+        for (int lane = 0; lane < kLanes; ++lane)
             if (openId[ch0][note][lane] != 0)
             {
                 analyzer.noteEnd (lane, openId[ch0][note][lane], beat, note);
@@ -129,10 +132,11 @@ void BeatVizProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         if (m.isNoteOn())
         {
             const int ch0 = m.getChannel() - 1, note = m.getNoteNumber();
+            seenCount[(size_t) ch0].fetch_add (1);
             const int mask = lanesFor (m.getChannel());
             if (mask == 0) continue;
             endNote (ch0, note, beat);
-            for (int lane = 0; lane < 4; ++lane)
+            for (int lane = 0; lane < kLanes; ++lane)
                 if (mask & (1 << lane))
                 {
                     const int id = analyzer.newNoteId();

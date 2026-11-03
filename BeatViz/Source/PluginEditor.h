@@ -14,8 +14,18 @@ public:
     void mouseDown (const juce::MouseEvent&) override;
 
     void updateNow();                 // called by the timer (public so tests can drive it)
-    void openSettings (int page);     // 0 = Tabs, 1 = Notes, 2 = Look
-    void fitToNotes();                // set every tab's note range to where its notes really are
+    void openSettings (int page);     // 0 = Tabs, 1 = Notes, 2 = Look, 3 = Backdrop
+    void pressAutoAssign() { autoAssign(); }   // (used by the tests)
+    void closeSettings() { showPanel (false); }
+    void debugDump() const { for (auto& m : mem) if (m.lane == 1 || m.lane == 2) std::printf ("lane %d midi %.0f phase %.2f dur %.2f open %d lastLoop %d (loop %d, L %.2f)\n", m.lane, m.midi, m.phase, m.dur, (int) m.open, m.lastLoop, loopCounter, lastLoopLen); }
+    void fitToNotes();
+    void autoAssign();
+    void refoldMemory (double newLen);
+    void detectPeriod();
+    struct Hist { int lane, midi; double beat; };
+    std::vector<Hist> hist;
+    double periodFound = 0.0, periodAdopted = 0.0;
+    int periodVotes = 0, frameCount = 0;                // set every tab's note range to where its notes really are
 
 private:
     // a note the plugin remembers: where in the loop it starts (phase), how long, which tab
@@ -58,7 +68,7 @@ private:
     std::vector<Orb> orbs;
     TapShared tap;
     bool tapActive = false;
-    std::array<juce::Rectangle<float>, 4> tabRects;
+    std::array<juce::Rectangle<float>, kLanes> tabRects;
     juce::Rectangle<float> gearRect, panelRect;
     bool panelOpen = false;
 
@@ -67,16 +77,21 @@ private:
     std::vector<juce::Component*> pageComps[4];
 
     // page 0: Tabs
-    juce::Label hintTabs, lColName, lColShow, lColCh;
-    std::array<juce::Label, 4> laneLbl;
-    std::array<juce::TextEditor, 4> laneEd;
-    std::array<juce::ToggleButton, 4> showBtn;
-    std::array<juce::ComboBox, 4> chBox;
-    std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment>, 4> chAtt;
-    std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>, 4> showAtt;
+    juce::Label hintTabs, lColName, lColShow, lColCh, lSeen;
+    juce::TextButton autoBtn { "Auto-assign tabs" };
+    std::array<juce::Label, kLanes> laneLbl;
+    std::array<juce::TextEditor, kLanes> laneEd;
+    std::array<juce::ToggleButton, kLanes> showBtn;
+    std::array<juce::ComboBox, kLanes> chBox;
+    std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment>, kLanes> chAtt;
+    std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>, kLanes> showAtt;
 
     // page 1: Notes
-    juce::Label hintNotes, lEditing, lLo, lSpan, lUp, lSpread, lLoop, lLearned;
+    juce::Label hintNotes, lEditing, lLo, lSpan, lUp, lSpread, lLoop, lLearned, lAhead, lTrail;
+    juce::ComboBox editBox;
+    juce::Slider aheadS, trailS;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> aheadAtt, trailAtt;
+    juce::String editSig;
     juce::ComboBox loopBox;
     juce::TextButton fitBtn { "Fit to my notes" };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> loopAtt;
