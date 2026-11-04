@@ -7,9 +7,9 @@
 class BeatVizProcessor : public juce::AudioProcessor
 {
 public:
-    BeatVizProcessor();
+    explicit BeatVizProcessor (bool enableViewerLink = true);   // the Viewer app uses false
     void clearSeen() { for (auto& c : seenCount) c.store (0); }
-    ~BeatVizProcessor() override = default;
+    ~BeatVizProcessor() override;
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
@@ -34,6 +34,7 @@ public:
     void getStateInformation (juce::MemoryBlock&) override;
     void setStateInformation (const void*, int) override;
 
+    void refreshLinkState();                    // (used by tests; normally a timer does this)
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     float getParam (const juce::String& id) const { return apvts.getRawParameterValue (id)->load(); }
 
@@ -44,10 +45,13 @@ public:
     std::atomic<double> hostWall { 0.0 };       // wall clock (s) when that block started
     std::atomic<bool> hostPlaying { false };
     std::atomic<int> beatsPerBar { 4 };
+    std::atomic<double> linkLastRx { 0.0 };     // (Viewer app) wall clock when data last arrived from the plugin
     std::atomic<double> loopAuto { 0.0 };
     std::array<std::atomic<int>, 16> seenCount;   // notes heard per note colour (1..16 -> index 0..15)       // loop length in beats found by watching the song position jump back
 
 private:
+    struct ViewerLink;
+    std::unique_ptr<ViewerLink> link;
     int openId[16][128][kLanes] {};      // note id per channel / note / tab (0 = not playing)
     double sr = 44100.0;
     double lastPpq = -1.0, cycleStart = 0.0;

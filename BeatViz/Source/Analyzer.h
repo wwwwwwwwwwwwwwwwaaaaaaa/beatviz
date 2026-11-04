@@ -21,9 +21,10 @@ struct VizEvent
 class Analyzer
 {
 public:
-    Analyzer() : fifo (2048)
+    Analyzer() : fifo (2048), netFifo (2048)
     {
         store.resize (2048);
+        netStore.resize (2048);
         for (auto& v : waveId)  v.store (-1);
         for (auto& v : waveVal) v.store (0.f);
     }
@@ -32,6 +33,7 @@ public:
     void reset()
     {
         fifo.reset();
+        netFifo.reset();
         chroma.fill (0.0);
         notesSeen = 0;
         keyIndex.store (-1);
@@ -63,6 +65,18 @@ public:
         return c;
     }
 
+    // the network sender (BeatViz Viewer link) reads its own copy of every event
+    int popNetEvents (VizEvent* dst, int maxN)
+    {
+        int s1, n1, s2, n2;
+        netFifo.prepareToRead (maxN, s1, n1, s2, n2);
+        int c = 0;
+        for (int i = 0; i < n1; ++i) dst[c++] = netStore[(size_t) (s1 + i)];
+        for (int i = 0; i < n2; ++i) dst[c++] = netStore[(size_t) (s2 + i)];
+        netFifo.finishedRead (n1 + n2);
+        return c;
+    }
+
     float getWave (int64_t slot) const
     {
         if (slot < 0) return 0.f;
@@ -84,6 +98,13 @@ private:
         {
             store[(size_t) s1] = { type, lane, id, t, midi, vel };
             fifo.finishedWrite (1);
+        }
+        int a1, b1, a2, b2;
+        netFifo.prepareToWrite (1, a1, b1, a2, b2);
+        if (b1 > 0)
+        {
+            netStore[(size_t) a1] = { type, lane, id, t, midi, vel };
+            netFifo.finishedWrite (1);
         }
     }
 
@@ -129,8 +150,8 @@ private:
         if (cur < 0 || best == cur || bc > corr (cur) + 0.05) keyIndex.store (best);
     }
 
-    juce::AbstractFifo fifo;
-    std::vector<VizEvent> store;
+    juce::AbstractFifo fifo, netFifo;
+    std::vector<VizEvent> store, netStore;
     std::array<std::atomic<int64_t>, kWaveN> waveId;
     std::array<std::atomic<float>, kWaveN> waveVal;
     std::array<double, 12> chroma {};

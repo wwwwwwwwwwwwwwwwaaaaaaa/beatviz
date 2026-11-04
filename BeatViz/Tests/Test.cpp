@@ -2,6 +2,7 @@
 #include "../Source/PluginProcessor.h"
 #include "../Source/PluginEditor.h"
 #include "../Source/TapProcessor.h"
+#include "../Source/ViewerReceiver.h"
 
 static void setP (BeatVizProcessor& proc, const char* id, float v)
 {
@@ -156,6 +157,60 @@ int main()
         e->updateNow();
         run (9.0, e);
         snap (*ed, "preview_backdrop.png");
+    }
+    // the Viewer app: the plugin sends everything over UDP, a second processor mirrors it
+    {
+        std::mutex mtx;
+        std::vector<std::function<void()>> queue;
+        BeatVizProcessor viewerProc (false);
+        ViewerReceiver rx (viewerProc, [&] (std::function<void()> f) { std::lock_guard<std::mutex> l (mtx); queue.push_back (std::move (f)); });
+        std::printf ("viewer port bound: %d\n", (int) rx.portIsFree());
+
+        proc.apvts.state.setProperty ("title", "viewer test", nullptr);
+        std::unique_ptr<juce::AudioProcessorEditor> ed1 (proc.createEditor()), ed2 (viewerProc.createEditor());
+        ed1->setSize (501, 892); ed2->setSize (501, 892);
+        auto* e1 = dynamic_cast<BeatVizEditor*> (ed1.get());
+        auto* e2 = dynamic_cast<BeatVizEditor*> (ed2.get());
+        e2->setViewerMode (true);
+        e1->updateNow(); e2->updateNow();
+        snap (*ed2, "viewer_waiting.png");
+
+        for (int i = 0; i < 6; ++i)
+        {
+            proc.refreshLinkState();
+            run (1.5, e1);
+            { std::lock_guard<std::mutex> l (mtx); for (auto& f : queue) f(); queue.clear(); }
+            e2->updateNow();
+        }
+        for (int i = 0; i < 6; ++i)       // drive both editors for a few seconds, draining the receiver's queue
+        {
+            run (0.25, e1);
+            { std::lock_guard<std::mutex> l (mtx); for (auto& f : queue) f(); queue.clear(); }
+            e2->updateNow();
+        }
+        snap (*ed1, "viewer_plugin_side.png");
+        snap (*ed2, "viewer_app_side.png");
+        std::printf ("viewer got title: %s, preset %d, bpm %.0f\n", viewerProc.apvts.state.getProperty ("title").toString().toRawUTF8(),
+                     (int) viewerProc.getParam ("preset"), viewerProc.hostBpm.load());
+    }
+
+    // how fast is painting at big sizes?
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
+        for (auto sz : { std::pair<int,int> { 405, 721 }, { 720, 1280 }, { 1080, 1920 } })
+        {
+            ed->setSize (sz.first, sz.second);
+            auto* e = dynamic_cast<BeatVizEditor*> (ed.get());
+            e->updateNow();
+            double total = 0;
+            for (int i = 0; i < 4; ++i)
+            {
+                const auto t0 = juce::Time::getMillisecondCounterHiRes();
+                auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.f);
+                total += juce::Time::getMillisecondCounterHiRes() - t0;
+            }
+            std::printf ("paint %dx%d: %.1f ms per frame\n", sz.first, sz.second, total / 4.0);
+        }
     }
     return 0;
 }

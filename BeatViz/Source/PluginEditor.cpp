@@ -94,10 +94,12 @@ BeatVizEditor::BeatVizEditor (BeatVizProcessor& p) : AudioProcessorEditor (&p), 
 {
     presetIdx = (int) proc.getParam ("preset");
 
-    setResizable (true, true);
-    setResizeLimits (240, 427, 900, 1603);
+    setResizable (true, false);                          // we add our own corner so it can fade out
+    setResizeLimits (240, 427, 2160, 3840);              // up to 4K vertical
     getConstrainer()->setFixedAspectRatio ((double) kRefW / kRefH);
     setSize (405, 721);
+    corner = std::make_unique<ResizableCornerComponent> (this, getConstrainer());
+    addAndMakeVisible (*corner);
 
     for (int i = 0; i < 50; ++i)
         parts.push_back ({ rng.nextFloat(), rng.nextFloat(), (rng.nextFloat() - 0.5f) * 0.01f,
@@ -227,7 +229,16 @@ BeatVizEditor::BeatVizEditor (BeatVizProcessor& p) : AudioProcessorEditor (&p), 
     pageComps[1] = { &hintNotes, &lEditing, &lLo, &loS, &lSpan, &spanS, &lUp, &upS, &lSpread, &spreadS, &lLoop, &loopBox, &lLearned, &fitBtn, &editBox, &lAhead, &aheadS, &lTrail, &trailS };
 
     // ---- page 2: Look ----
-    label (lTitle, "Title"); label (lPreset, "Style"); label (lGlow, "Glow"); label (lDir, "Notes scroll"); label (lView, "Notes shown");
+    label (lTitle, "Title"); label (lPreset, "Style"); label (lGlow, "Glow"); label (lDir, "Notes scroll"); label (lView, "Notes shown"); label (lSize, "Window size");
+    sizeBox.addItemList (StringArray { "540 x 960", "720 x 1280", "1080 x 1920", "1440 x 2560" }, 1);
+    combo (sizeBox);
+    sizeBox.setTextWhenNothingSelected ("pick a size...");
+    sizeBox.onChange = [this]
+    {
+        static const int w[] = { 540, 720, 1080, 1440 }, h[] = { 960, 1280, 1920, 2560 };
+        const int id = sizeBox.getSelectedId();
+        if (id >= 1 && id <= 4) setSize (w[id - 1], h[id - 1]);
+    };
     viewBox.addItemList (StringArray { "All tabs together", "Selected tab only" }, 1);
     combo (viewBox);
     viewAtt = std::make_unique<AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, "view", viewBox);
@@ -251,7 +262,7 @@ BeatVizEditor::BeatVizEditor (BeatVizProcessor& p) : AudioProcessorEditor (&p), 
         addChildComponent (*b);
     }
     label (hintLook, "All tabs together draws every visible tab at once, each in its own colour, on one shared pitch scale. Changing the style resets tab names and note positions to that style's defaults.", true);
-    pageComps[2] = { &lTitle, &titleEd, &lPreset, &presetBox, &lGlow, &glowS, &lDir, &dirBox, &lView, &viewBox, &hintLook };
+    pageComps[2] = { &lTitle, &titleEd, &lPreset, &presetBox, &lGlow, &glowS, &lDir, &dirBox, &lView, &viewBox, &lSize, &sizeBox, &hintLook };
 
     // ---- page 3: Backdrop ----
     label (lColour, "Colour"); label (lBlur, "Blur"); label (lDim, "Darkness"); label (lBars, "Cinema bars"); label (lWaveSrc, "Waveform");
@@ -312,6 +323,8 @@ BeatVizEditor::BeatVizEditor (BeatVizProcessor& p) : AudioProcessorEditor (&p), 
     if (File f (proc.apvts.state.getProperty ("centrePath").toString()); f.existsAsFile()) loadCentre (f);
 
     attachNoteSliders();
+    lastBgPath = proc.apvts.state.getProperty ("bgPath").toString();
+    lastCentrePath = proc.apvts.state.getProperty ("centrePath").toString();
     startTimerHz (60);
 }
 
@@ -393,6 +406,7 @@ void BeatVizEditor::resized()
     const float W = (float) getWidth(), H = (float) getHeight(), s = W / kRefW;
     panelRect = { 0.04f * W, 0.215f * H, 0.92f * W, 0.73f * H };
     gearRect = { W - 40.f * s, H - 44.f * s, 28.f * s, 28.f * s };
+    if (corner != nullptr) corner->setBounds (getWidth() - 18, getHeight() - 18, 18, 18);
 
     auto r = panelRect.reduced (12.f * s).toNearestInt();
     const int rh = r.getHeight() / 14, lw = (int) (r.getWidth() * 0.28f);
@@ -473,7 +487,7 @@ void BeatVizEditor::resized()
             l.setBounds (x.removeFromLeft (lw));
             c.setBounds (x);
         };
-        row (lTitle, titleEd); row (lPreset, presetBox); row (lGlow, glowS); row (lDir, dirBox); row (lView, viewBox);
+        row (lTitle, titleEd); row (lPreset, presetBox); row (lGlow, glowS); row (lDir, dirBox); row (lView, viewBox); row (lSize, sizeBox);
         copy.removeFromTop (rh / 2);
         hintLook.setBounds (copy.removeFromTop (rh * 2));
     }
@@ -512,8 +526,9 @@ void BeatVizEditor::resized()
 
 void BeatVizEditor::mouseDown (const MouseEvent& e)
 {
+    if (viewerMode) return;
     const auto pt = e.position;
-    if (gearRect.expanded (6.f).contains (pt)) { showPanel (! panelOpen); return; }
+    if (uiAlpha > 0.3f && gearRect.expanded (6.f).contains (pt)) { showPanel (! panelOpen); return; }
     if (panelOpen && panelRect.contains (pt)) return;
     for (size_t i = 0; i < kLanes; ++i)
         if (! tabRects[i].isEmpty() && tabRects[i].expanded (3.f).contains (pt)) { selLane = (int) i; return; }
@@ -660,12 +675,32 @@ void BeatVizEditor::updateNow()
         presetIdx = pi;
         mem.clear();
         selLane = 0;
+        if (! viewerMode)
+        {
         for (size_t i = 0; i < kLanes; ++i)
         {
             proc.apvts.state.removeProperty ("laneName" + String ((int) i), nullptr);
             laneEd[i].setText (laneName ((int) i), dontSendNotification);
         }
         applyPresetDefaults();
+        }
+    }
+
+    // follow the tab selection and the pictures chosen in the plugin (the Viewer app mirrors the plugin's settings)
+    if (viewerMode) selLane = jlimit (0, kLanes - 1, (int) proc.apvts.state.getProperty ("selLane", 0));
+    else if ((int) proc.apvts.state.getProperty ("selLane", 0) != selLane) proc.apvts.state.setProperty ("selLane", selLane, nullptr);
+    {
+        const String bp = proc.apvts.state.getProperty ("bgPath").toString(), cp = proc.apvts.state.getProperty ("centrePath").toString();
+        if (bp != lastBgPath)
+        {
+            lastBgPath = bp;
+            if (File f (bp); f.existsAsFile()) loadBackground (f); else for (auto& im : blurImgs) im = {};
+        }
+        if (cp != lastCentrePath)
+        {
+            lastCentrePath = cp;
+            if (File f (cp); f.existsAsFile()) loadCentre (f); else centreImg = {};
+        }
     }
 
     // where are we in the loop?
@@ -785,6 +820,11 @@ void BeatVizEditor::updateNow()
         if (o.x < -0.1f) o.x = 1.1f; if (o.x > 1.1f) o.x = -0.1f;
         if (o.y < -0.1f) o.y = 1.1f; if (o.y > 1.1f) o.y = -0.1f;
     }
+    {
+        const bool hover = ! viewerMode && (panelOpen || isMouseOver (true));
+        uiAlpha += ((hover ? 1.f : 0.f) - uiAlpha) * 0.2f;
+        if (corner != nullptr) corner->setVisible (uiAlpha > 0.15f);
+    }
     tapActive = tap.active();
     lWaveSrc.setText (tapActive ? "Waveform: following your Master (BeatViz Tap found)"
                                 : "Waveform: BeatViz Tap not found - using MIDI hits",
@@ -807,15 +847,8 @@ float BeatVizEditor::mapY (float midi, float yTop, float yBot) const
     return yBot - t * (yBot - yTop);
 }
 
-void BeatVizEditor::paint (Graphics& g)
+void BeatVizEditor::drawBackdrop (Graphics& g, float W, float H, Colour base, float glowK, const Preset& P)
 {
-    const auto& P = getPresets()[(size_t) presetIdx];
-    const float W = (float) getWidth(), H = (float) getHeight(), s = W / kRefW;
-    const float glowK = proc.getParam ("glow") * P.glow;
-    const Colour accent (P.accent);
-
-    // ---------- background ----------
-    const Colour base = baseColour();
     {
         const Colour top = hasCustomColour() ? Colour (base.getHue(), base.getSaturation() * 0.9f, 0.20f, 1.f) : Colour (P.bgTop);
         const Colour bot = hasCustomColour() ? Colour (base.getHue(), base.getSaturation(), 0.06f, 1.f) : Colour (P.bgBottom);
@@ -846,6 +879,36 @@ void BeatVizEditor::paint (Graphics& g)
         glow (g, { o.x * W, o.y * H }, o.r * W * (1.f + 0.15f * kick),
               base, (0.10f + 0.05f * std::sin (o.ph)) * (1.f + 0.8f * kick) * jmin (1.5f, glowK));
     glow (g, { W * 0.5f, H * 0.58f }, W * 0.8f, base, 0.05f + 0.07f * kick * glowK);
+}
+
+void BeatVizEditor::paint (Graphics& g)
+{
+    const auto& P = getPresets()[(size_t) presetIdx];
+    const float W = (float) getWidth(), H = (float) getHeight(), s = W / kRefW;
+    const float glowK = proc.getParam ("glow") * P.glow;
+    const Colour accent (P.accent);
+
+    // ---------- background (drawn at low resolution, refreshed ~20x/second) ----------
+    const Colour base = baseColour();
+    {
+        const float sc = jmin (1.f, 420.f / W);
+        const int cw = jmax (32, roundToInt (W * sc)), ch = jmax (32, roundToInt (H * sc));
+        const String sig = base.toString() + "|" + String ((int) hasCustomColour()) + "|" + String (presetIdx) + "|"
+                         + String (roundToInt (proc.getParam ("blur") * 2.f)) + "|" + String (proc.getParam ("bgDim"), 2) + "|"
+                         + String (glowK, 2) + "|" + String ((int) ! blurImgs[0].isNull()) + "|" + String (cw) + "x" + String (ch);
+        if (bgCache.isNull() || sig != bgSig || frameCount - bgFrame >= 3 || frameCount < bgFrame)
+        {
+            bgSig = sig;
+            bgFrame = frameCount;
+            bgCache = Image (Image::RGB, cw, ch, false);
+            Graphics gc (bgCache);
+            gc.addTransform (AffineTransform::scale ((float) cw / W, (float) ch / H));
+            drawBackdrop (gc, W, H, base, glowK, P);
+        }
+        g.setImageResamplingQuality (Graphics::mediumResamplingQuality);
+        g.setOpacity (1.f);
+        g.drawImage (bgCache, 0, 0, getWidth(), getHeight(), 0, 0, bgCache.getWidth(), bgCache.getHeight());
+    }
 
     // ---------- content (with shake) ----------
     g.saveState();
@@ -1112,13 +1175,24 @@ void BeatVizEditor::paint (Graphics& g)
     }
     g.restoreState();
 
-    // vignette
+    // vignette (cached)
     if (P.vignette > 0.f)
     {
-        ColourGradient vg (Colours::transparentBlack, W * 0.5f, H * 0.5f, Colours::black.withAlpha (P.vignette), 0.f, 0.f, true);
-        vg.addColour (0.55, Colours::transparentBlack);
-        g.setGradientFill (vg);
-        g.fillAll();
+        const float sc = jmin (1.f, 300.f / W);
+        const int cw = jmax (32, roundToInt (W * sc)), ch = jmax (32, roundToInt (H * sc));
+        if (vigCache.isNull() || vigCache.getWidth() != cw || vigCache.getHeight() != ch || std::abs (vigStrength - P.vignette) > 1e-4f)
+        {
+            vigStrength = P.vignette;
+            vigCache = Image (Image::ARGB, cw, ch, true);
+            Graphics gc (vigCache);
+            gc.addTransform (AffineTransform::scale ((float) cw / W, (float) ch / H));
+            ColourGradient vg (Colours::transparentBlack, W * 0.5f, H * 0.5f, Colours::black.withAlpha (P.vignette), 0.f, 0.f, true);
+            vg.addColour (0.55, Colours::transparentBlack);
+            gc.setGradientFill (vg);
+            gc.fillAll();
+        }
+        g.setImageResamplingQuality (Graphics::mediumResamplingQuality);
+        g.drawImage (vigCache, 0, 0, getWidth(), getHeight(), 0, 0, cw, ch);
     }
 
     // cinema bars
@@ -1134,10 +1208,17 @@ void BeatVizEditor::paint (Graphics& g)
         g.fillRect (0.f, H - bh - 22.f * s, W, 22.f * s);
     }
 
+    if (viewerMode && nowIn - proc.linkLastRx.load() > 2.0)
+    {
+        g.setColour (Colours::white.withAlpha (0.55f));
+        g.setFont (Font (FontOptions (11.f * s)));
+        g.drawText ("Waiting for BeatViz MIDI in FL Studio...", Rectangle<float> (0.f, 0.93f * H, W, 20.f * s), Justification::centred, false);
+    }
+
     // settings button
-    g.setColour (Colours::white.withAlpha (panelOpen ? 0.2f : 0.08f));
+    g.setColour (Colours::white.withAlpha ((panelOpen ? 0.2f : 0.08f) * uiAlpha));
     g.fillEllipse (gearRect);
-    g.setColour (Colours::white.withAlpha (0.6f));
+    g.setColour (Colours::white.withAlpha (0.6f * uiAlpha));
     for (int i = 0; i < 3; ++i)
     {
         const float yy = gearRect.getY() + gearRect.getHeight() * (0.3f + 0.2f * (float) i);

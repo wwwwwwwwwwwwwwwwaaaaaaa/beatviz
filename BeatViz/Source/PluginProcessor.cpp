@@ -1,13 +1,116 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "LinkProtocol.h"
 #include <cstring>
 
-BeatVizProcessor::BeatVizProcessor()
+// ---- sends notes, song position and settings to the BeatViz Viewer app (same computer, UDP) ----
+struct BeatVizProcessor::ViewerLink : private juce::Thread, private juce::Timer
+{
+    explicit ViewerLink (BeatVizProcessor& p) : Thread ("BeatViz viewer link"), proc (p)
+    {
+        startTimer (250);
+        startThread();
+    }
+
+    ~ViewerLink() override
+    {
+        stopTimer();
+        stopThread (1000);
+    }
+
+    void timerCallback() override { refreshState(); }
+
+    void refreshState()                  // message thread: safe place to read the settings tree
+    {
+        if (auto xml = proc.apvts.copyState().createXml())
+        {
+            const juce::String text = xml->toString (juce::XmlElement::TextFormat().singleLine().withoutHeader());
+            const juce::ScopedLock sl (lock);
+            if (text != cache) { cache = text; dirty = true; }
+        }
+    }
+
+    void run() override
+    {
+        juce::DatagramSocket socket (false);
+        double lastState = 0.0;
+        while (! threadShouldExit())
+        {
+            sendTransport (socket);
+            sendEvents (socket);
+
+            const double now = juce::Time::getMillisecondCounterHiRes();
+            juce::String text;
+            {
+                const juce::ScopedLock sl (lock);
+                if ((dirty || now - lastState > 1500.0) && cache.isNotEmpty()) { text = cache; dirty = false; }
+            }
+            if (text.isNotEmpty()) { lastState = now; sendState (socket, text); }
+            wait (10);
+        }
+    }
+
+    void sendTransport (juce::DatagramSocket& socket)
+    {
+        const double wall = juce::Time::getMillisecondCounterHiRes() * 0.001;
+        double bpm = proc.hostBpm.load(); if (bpm <= 0.0) bpm = 120.0;
+        const double age = wall - proc.hostWall.load();
+        const bool playing = proc.hostPlaying.load() && age < 1.0;
+        bvlink::Header h { bvlink::kMagic, bvlink::Transport, 0, 1 };
+        bvlink::TransportPkt t { proc.hostPpq.load() + (playing ? age * bpm / 60.0 : 0.0), bpm, proc.loopAuto.load(),
+                                 proc.beatsPerBar.load(), playing ? 1 : 0 };
+        char buf[sizeof (h) + sizeof (t)];
+        std::memcpy (buf, &h, sizeof (h));
+        std::memcpy (buf + sizeof (h), &t, sizeof (t));
+        socket.write ("127.0.0.1", bvlink::kPort, buf, (int) sizeof (buf));
+    }
+
+    void sendEvents (juce::DatagramSocket& socket)
+    {
+        VizEvent ev[40];
+        int n;
+        while ((n = proc.analyzer.popNetEvents (ev, 40)) > 0)
+        {
+            bvlink::Header h { bvlink::kMagic, bvlink::Events, 0, (uint16_t) n };
+            std::vector<char> buf (sizeof (h) + (size_t) n * sizeof (bvlink::EventPkt));
+            std::memcpy (buf.data(), &h, sizeof (h));
+            for (int i = 0; i < n; ++i)
+            {
+                bvlink::EventPkt e { ev[i].type, ev[i].lane, ev[i].id, ev[i].vel, ev[i].t, ev[i].midi };
+                std::memcpy (buf.data() + sizeof (h) + (size_t) i * sizeof (e), &e, sizeof (e));
+            }
+            socket.write ("127.0.0.1", bvlink::kPort, buf.data(), (int) buf.size());
+        }
+    }
+
+    void sendState (juce::DatagramSocket& socket, const juce::String& text)
+    {
+        const auto len = (int) text.getNumBytesAsUTF8();
+        if (len <= 0 || len > 60000) return;
+        bvlink::Header h { bvlink::kMagic, bvlink::State, 0, 0 };
+        std::vector<char> buf (sizeof (h) + (size_t) len);
+        std::memcpy (buf.data(), &h, sizeof (h));
+        std::memcpy (buf.data() + sizeof (h), text.toRawUTF8(), (size_t) len);
+        socket.write ("127.0.0.1", bvlink::kPort, buf.data(), (int) buf.size());
+    }
+
+    BeatVizProcessor& proc;
+    juce::CriticalSection lock;
+    juce::String cache;
+    bool dirty = false;
+};
+
+BeatVizProcessor::BeatVizProcessor (bool enableViewerLink)
     : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "STATE", createLayout())
 {
     clearSeen();
+    if (enableViewerLink) link = std::make_unique<ViewerLink> (*this);
 }
+
+BeatVizProcessor::~BeatVizProcessor() = default;
+
+void BeatVizProcessor::refreshLinkState() { if (link != nullptr) link->refreshState(); }
 
 juce::AudioProcessorValueTreeState::ParameterLayout BeatVizProcessor::createLayout()
 {

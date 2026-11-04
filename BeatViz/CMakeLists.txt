@@ -63,6 +63,25 @@ add_custom_command(TARGET BeatViz_VST3 POST_BUILD
     "$<GENEX_EVAL:$<TARGET_PROPERTY:BeatVizTap_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>"
     "$<PATH:GET_PARENT_PATH,$<GENEX_EVAL:$<TARGET_PROPERTY:BeatViz_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>>/BeatViz Tap.vst3")
 
+# ---- BeatViz Viewer: a normal window you can capture with OBS; the plugin feeds it ----
+juce_add_gui_app(BeatVizViewer
+  PRODUCT_NAME "BeatViz Viewer"
+  COMPANY_NAME "Bartek")
+target_sources(BeatVizViewer PRIVATE Source/ViewerMain.cpp ${BV_SOURCES})
+target_compile_definitions(BeatVizViewer PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+target_link_libraries(BeatVizViewer PRIVATE juce::juce_audio_utils
+  PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_lto_flags)
+add_dependencies(BeatViz_VST3 BeatVizViewer)
+if(APPLE)
+  add_custom_command(TARGET BeatViz_VST3 POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "$<TARGET_BUNDLE_DIR:BeatVizViewer>"
+      "$<PATH:GET_PARENT_PATH,$<GENEX_EVAL:$<TARGET_PROPERTY:BeatViz_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>>/BeatViz Viewer.app")
+else()
+  add_custom_command(TARGET BeatViz_VST3 POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:BeatVizViewer>"
+      "$<PATH:GET_PARENT_PATH,$<GENEX_EVAL:$<TARGET_PROPERTY:BeatViz_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>>/")
+endif()
+
 option(BEATVIZ_BUILD_TEST "Headless test that renders preview PNGs" OFF)
 if(BEATVIZ_BUILD_TEST)
   juce_add_console_app(BeatVizTest PRODUCT_NAME "BeatVizTest")

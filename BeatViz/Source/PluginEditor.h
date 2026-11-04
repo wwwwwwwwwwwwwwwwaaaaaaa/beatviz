@@ -17,8 +17,14 @@ public:
     void openSettings (int page);     // 0 = Tabs, 1 = Notes, 2 = Look, 3 = Backdrop
     void pressAutoAssign() { autoAssign(); }   // (used by the tests)
     void closeSettings() { showPanel (false); }
+    void setViewerMode (bool on) { viewerMode = on; uiAlpha = 0.f; if (corner != nullptr) corner->setVisible (false); }   // BeatViz Viewer app: display only
     void debugDump() const { for (auto& m : mem) if (m.lane == 1 || m.lane == 2) std::printf ("lane %d midi %.0f phase %.2f dur %.2f open %d lastLoop %d (loop %d, L %.2f)\n", m.lane, m.midi, m.phase, m.dur, (int) m.open, m.lastLoop, loopCounter, lastLoopLen); }
     void fitToNotes();
+    void drawBackdrop (juce::Graphics&, float W, float H, juce::Colour base, float glowK, const Preset& P);
+    juce::Image bgCache, vigCache;      // the soft backdrop is drawn small and stretched: same look, far cheaper at big sizes
+    juce::String bgSig;
+    int bgFrame = -100;
+    float vigStrength = -1.f;
     void autoAssign();
     void refoldMemory (double newLen);
     void detectPeriod();
@@ -60,6 +66,8 @@ private:
     std::vector<Particle> parts;
     juce::Random rng;
     int selLane = 0, presetIdx = 0, page = 0, attachedLane = -1;
+    bool viewerMode = false;
+    juce::String lastBgPath, lastCentrePath;
     double nowIn = 0.0;
     float kick = 0.f, lowSmooth = 0.f, levelSmooth = 0.f;
 
@@ -99,7 +107,10 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> loAtt, spanAtt, upAtt, spreadAtt;
 
     // page 2: Look
-    juce::Label hintLook, lTitle, lPreset, lGlow, lDir, lView;
+    juce::Label hintLook, lTitle, lPreset, lGlow, lDir, lView, lSize;
+    juce::ComboBox sizeBox;
+    std::unique_ptr<juce::ResizableCornerComponent> corner;
+    float uiAlpha = 1.f;       // menu button / resize corner fade out when the mouse is away (clean recordings)
     juce::ComboBox viewBox;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> viewAtt;
     juce::ComboBox dirBox;
