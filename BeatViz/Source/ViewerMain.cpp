@@ -7,6 +7,12 @@
 // The BeatViz MIDI plugin inside FL Studio sends it everything (notes, song position, your settings).
 namespace
 {
+    struct ViewerWindowBase : public juce::DocumentWindow
+    {
+        using juce::DocumentWindow::DocumentWindow;
+        virtual void cycleRenderer() = 0;
+    };
+
     class Holder : public juce::Component
     {
     public:
@@ -31,6 +37,11 @@ namespace
         bool keyPressed (const juce::KeyPress& k) override
         {
             if (k == juce::KeyPress::F11Key || (k == juce::KeyPress::escapeKey && fullscreen())) { toggleFullscreen(); return true; }
+            if (k.getTextCharacter() == 'r' || k.getTextCharacter() == 'R')      // switch how the window is drawn (OBS capture troubleshooting)
+            {
+                if (auto* w = findParentComponentOfClass<ViewerWindowBase>()) w->cycleRenderer();
+                return true;
+            }
             return false;
         }
 
@@ -43,11 +54,11 @@ namespace
         std::unique_ptr<juce::AudioProcessorEditor> editor;
     };
 
-    class ViewerWindow : public juce::DocumentWindow
+    class ViewerWindow : public ViewerWindowBase
     {
     public:
         explicit ViewerWindow (BeatVizProcessor& p)
-            : DocumentWindow ("BeatViz Viewer", juce::Colours::black, DocumentWindow::allButtons)
+            : ViewerWindowBase ("BeatViz Viewer", juce::Colours::black, DocumentWindow::allButtons)
         {
             setUsingNativeTitleBar (true);
             setContentOwned (new Holder (p), false);
@@ -55,7 +66,27 @@ namespace
             setResizeLimits (200, 300, 4000, 4000);
             centreWithSize (540, 960);
             setVisible (true);
+            applyRenderer (0);          // the plain software renderer: the most OBS-friendly (Direct2D windows often capture blank)
         }
+
+        void cycleRenderer() override
+        {
+            if (auto* peer = getPeer())
+                applyRenderer ((peer->getCurrentRenderingEngine() + 1) % juce::jmax (1, peer->getAvailableRenderingEngines().size()));
+        }
+
+        void applyRenderer (int index)
+        {
+            if (auto* peer = getPeer())
+            {
+                const auto engines = peer->getAvailableRenderingEngines();
+                if (engines.isEmpty()) return;
+                index = juce::jlimit (0, engines.size() - 1, index);
+                peer->setCurrentRenderingEngine (index);
+                setName ("BeatViz Viewer - " + engines[index] + "  (R = switch drawing mode, F11 = fullscreen)");
+            }
+        }
+
         void closeButtonPressed() override { juce::JUCEApplication::getInstance()->systemRequestedQuit(); }
     };
 }

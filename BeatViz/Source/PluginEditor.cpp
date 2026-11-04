@@ -229,7 +229,15 @@ BeatVizEditor::BeatVizEditor (BeatVizProcessor& p) : AudioProcessorEditor (&p), 
     pageComps[1] = { &hintNotes, &lEditing, &lLo, &loS, &lSpan, &spanS, &lUp, &upS, &lSpread, &spreadS, &lLoop, &loopBox, &lLearned, &fitBtn, &editBox, &lAhead, &aheadS, &lTrail, &trailS };
 
     // ---- page 2: Look ----
-    label (lTitle, "Title"); label (lPreset, "Style"); label (lGlow, "Glow"); label (lDir, "Notes scroll"); label (lView, "Notes shown"); label (lSize, "Window size");
+    label (lTitle, "Title"); label (lPreset, "Style"); label (lGlow, "Glow"); label (lDir, "Notes scroll"); label (lView, "Notes shown"); label (lSize, "Window size"); label (lKey, "Key");
+    {
+        static const char* nm[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+        StringArray keys { "Auto" };
+        for (int m = 0; m < 2; ++m) for (int i = 0; i < 12; ++i) keys.add (String (nm[i]) + (m == 0 ? " major" : " minor"));
+        keyBox.addItemList (keys, 1);
+        combo (keyBox);
+        keyAtt = std::make_unique<AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, "key", keyBox);
+    }
     sizeBox.addItemList (StringArray { "540 x 960", "720 x 1280", "1080 x 1920", "1440 x 2560" }, 1);
     combo (sizeBox);
     sizeBox.setTextWhenNothingSelected ("pick a size...");
@@ -262,7 +270,7 @@ BeatVizEditor::BeatVizEditor (BeatVizProcessor& p) : AudioProcessorEditor (&p), 
         addChildComponent (*b);
     }
     label (hintLook, "All tabs together draws every visible tab at once, each in its own colour, on one shared pitch scale. Changing the style resets tab names and note positions to that style's defaults.", true);
-    pageComps[2] = { &lTitle, &titleEd, &lPreset, &presetBox, &lGlow, &glowS, &lDir, &dirBox, &lView, &viewBox, &lSize, &sizeBox, &hintLook };
+    pageComps[2] = { &lTitle, &titleEd, &lPreset, &presetBox, &lGlow, &glowS, &lDir, &dirBox, &lView, &viewBox, &lSize, &sizeBox, &lKey, &keyBox, &hintLook };
 
     // ---- page 3: Backdrop ----
     label (lColour, "Colour"); label (lBlur, "Blur"); label (lDim, "Darkness"); label (lBars, "Cinema bars"); label (lWaveSrc, "Waveform");
@@ -487,7 +495,7 @@ void BeatVizEditor::resized()
             l.setBounds (x.removeFromLeft (lw));
             c.setBounds (x);
         };
-        row (lTitle, titleEd); row (lPreset, presetBox); row (lGlow, glowS); row (lDir, dirBox); row (lView, viewBox); row (lSize, sizeBox);
+        row (lTitle, titleEd); row (lPreset, presetBox); row (lGlow, glowS); row (lDir, dirBox); row (lView, viewBox); row (lSize, sizeBox); row (lKey, keyBox);
         copy.removeFromTop (rh / 2);
         hintLook.setBounds (copy.removeFromTop (rh * 2));
     }
@@ -660,7 +668,8 @@ bool BeatVizEditor::laneVisible (int i) const
 
 String BeatVizEditor::keyText() const
 {
-    const int k = proc.analyzer.keyIndex.load();
+    const int forced = (int) proc.getParam ("key");               // 0 = Auto
+    const int k = forced > 0 ? forced - 1 : proc.analyzer.keyIndex.load();
     if (k < 0) return {};
     static const char* names[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
     return String (names[k % 12]) + (k >= 12 ? " MIN" : " MAJ");

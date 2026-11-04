@@ -107,7 +107,9 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> loAtt, spanAtt, upAtt, spreadAtt;
 
     // page 2: Look
-    juce::Label hintLook, lTitle, lPreset, lGlow, lDir, lView, lSize;
+    juce::Label hintLook, lTitle, lPreset, lGlow, lDir, lView, lSize, lKey;
+    juce::ComboBox keyBox;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> keyAtt;
     juce::ComboBox sizeBox;
     std::unique_ptr<juce::ResizableCornerComponent> corner;
     float uiAlpha = 1.f;       // menu button / resize corner fade out when the mouse is away (clean recordings)

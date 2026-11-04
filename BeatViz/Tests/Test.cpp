@@ -12,6 +12,7 @@ static void setP (BeatVizProcessor& proc, const char* id, float v)
 
 static void savePng (const juce::Image& img, const juce::String& name)
 {
+    if (juce::SystemStats::getEnvironmentVariable ("BEATVIZ_PNG", "").isEmpty()) return;     // pictures only when asked for
     juce::File out = juce::File::getCurrentWorkingDirectory().getChildFile (name);
     out.deleteFile();
     juce::FileOutputStream fos (out);
@@ -33,8 +34,33 @@ struct TestHead : public juce::AudioPlayHead
     }
 };
 
-int main()
+static int keyOf (const std::vector<std::pair<int, double>>& notes, int bassNote)
 {
+    Analyzer a;
+    int id = 0;
+    double beat = 0.0;
+    for (int rep = 0; rep < 6; ++rep)
+    {
+        a.noteOn (2, ++id, beat, 0.0, bassNote, 110);
+        for (auto& n : notes) { a.noteOn (1, ++id, beat, 0.0, n.first, 90); a.noteEnd (1, id, beat + n.second, n.first); }
+        a.noteEnd (2, 1, beat + 4.0, bassNote);
+        beat += 4.0;
+    }
+    return a.keyIndex.load();
+}
+
+int main (int argc, char** argv)
+{
+    if (argc > 1 && juce::String (argv[1]) == "key")
+    {
+        // C minor: bass C2, chords Cm / Ab / Eb / Bb tones and a melody  ->  expect 12 (C minor)
+        std::printf ("C minor idea -> key index %d (12 = C minor)\n", keyOf ({ { 60, 3.0 }, { 63, 3.0 }, { 67, 3.0 }, { 68, 1.0 }, { 70, 1.0 }, { 65, 1.0 }, { 72, 2.0 } }, 36));
+        // C major: bass C2, C E G, plus F A D tones  ->  expect 0 (C major)
+        std::printf ("C major idea -> key index %d (0 = C major)\n", keyOf ({ { 60, 3.0 }, { 64, 3.0 }, { 67, 3.0 }, { 65, 1.0 }, { 69, 1.0 }, { 62, 1.0 }, { 72, 2.0 } }, 36));
+        // A minor
+        std::printf ("A minor idea -> key index %d (21 = A minor)\n", keyOf ({ { 57, 3.0 }, { 60, 3.0 }, { 64, 3.0 }, { 62, 1.0 }, { 65, 1.0 }, { 67, 1.0 } }, 33));
+        return 0;
+    }
     juce::ScopedJuceInitialiser_GUI init;
     const double sr = 44100.0;
     const int block = 512;

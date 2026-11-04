@@ -37,6 +37,12 @@ Three things come out of the build, in the same folder:
 3. Crop the window's title bar in OBS (Alt + drag the source's edge) and scale to fit (Ctrl+F). Or double-click the
    viewer for fullscreen and capture the monitor.
 4. The viewer keeps the 9:16 shape and puts black bars around it if the window is another shape.
+* **If OBS shows a white (or black) window:** the viewer starts with the plain "software" drawing mode, which OBS
+  captures best (the title bar says which mode is on; press **R** to switch to the other one). In OBS try the Window Capture
+  setting "Capture Method": **Windows 10 (1903 and up)** first, then **BitBlt**; untick "Client Area" if the picture is
+  offset. Still blank? Use **Display Capture** and crop to the viewer, or Game Capture (mode "Capture specific window").
+  On a laptop with two graphics chips, set OBS and BeatViz Viewer to use the same one in Windows
+  (Settings -> System -> Display -> Graphics).
 * The plugin's own window can stay closed while you record; the viewer keeps working as long as the plugin is loaded.
 
 ## The menu

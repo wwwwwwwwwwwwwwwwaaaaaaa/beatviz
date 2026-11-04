@@ -45,13 +45,27 @@ public:
     {
         emit (0, lane, id, beat, (float) midi, vel);
         pulse (wallSec, (float) vel / 127.f);
+        openNotes[(size_t) (openIdx++ & 255)] = { id, midi, beat };
         if (midi < 48) kickTrigger.store (std::max (kickTrigger.load(), (float) vel / 127.f));
 
-        chroma[(size_t) (midi % 12)] += (double) vel / 127.0;
+        // the key is mostly decided by the bass / root and by notes that are held, so weight those more
+        for (auto& c : chroma) c *= 0.998;
+        chroma[(size_t) (midi % 12)] += ((double) vel / 127.0) * (midi < 48 ? 2.5 : 1.0);
         if (++notesSeen >= 4) detectKey();
     }
 
-    void noteEnd (int lane, int id, double t, int midi) { emit (1, lane, id, t, (float) midi, 0); }
+    void noteEnd (int lane, int id, double t, int midi)
+    {
+        emit (1, lane, id, t, (float) midi, 0);
+        for (auto& o : openNotes)
+            if (o.id == id)
+            {
+                const double dur = t - o.beat;
+                if (dur > 0.0 && dur < 64.0) chroma[(size_t) (midi % 12)] += juce::jmin (dur, 6.0) * 0.4 * (midi < 48 ? 2.0 : 1.0);
+                o.id = 0;
+                break;
+            }
+    }
 
     // ---- GUI thread ----
     int popEvents (VizEvent* dst, int maxN)
@@ -125,8 +139,9 @@ private:
     // Krumhansl-Schmuckler key finding on the notes that were played
     void detectKey()
     {
-        static const double maj[12] = { 6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88 };
-        static const double mnr[12] = { 6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17 };
+        // Temperley profiles: they treat minor keys much better than the classic ones
+        static const double maj[12] = { 5.0, 2.0, 3.5, 2.0, 4.5, 4.0, 2.0, 4.5, 2.0, 3.5, 1.5, 4.0 };
+        static const double mnr[12] = { 5.0, 2.0, 3.5, 4.5, 2.0, 4.0, 2.0, 4.5, 3.5, 2.0, 1.5, 4.0 };
         double tot = 0; for (double c : chroma) tot += c;
         if (tot < 1e-3) return;
 
@@ -154,6 +169,9 @@ private:
     std::vector<VizEvent> store, netStore;
     std::array<std::atomic<int64_t>, kWaveN> waveId;
     std::array<std::atomic<float>, kWaveN> waveVal;
+    struct OpenNote { int id = 0; int midi = 0; double beat = 0.0; };
+    std::array<OpenNote, 256> openNotes {};
+    int openIdx = 0;
     std::array<double, 12> chroma {};
     int notesSeen = 0, nextId = 0;
 };

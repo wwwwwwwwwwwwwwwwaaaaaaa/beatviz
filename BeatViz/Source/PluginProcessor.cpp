@@ -126,6 +126,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout BeatVizProcessor::createLayo
     l.add (std::make_unique<AudioParameterBool> (ParameterID { "bars", 1 }, "Cinema bars", false));
     l.add (std::make_unique<AudioParameterChoice> (ParameterID { "loopBars", 1 }, "Loop length",
                                                    StringArray { "Auto", "1 bar", "2 bars", "4 bars", "8 bars", "16 bars" }, 0));
+    {
+        static const char* nm[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+        StringArray keys { "Auto" };
+        for (int m = 0; m < 2; ++m) for (int i = 0; i < 12; ++i) keys.add (String (nm[i]) + (m == 0 ? " major" : " minor"));
+        l.add (std::make_unique<AudioParameterChoice> (ParameterID { "key", 1 }, "Key", keys, 0));
+    }
     l.add (std::make_unique<AudioParameterChoice> (ParameterID { "view", 1 }, "Notes shown",
                                                    StringArray { "All tabs together", "Selected tab only" }, 0));
     l.add (std::make_unique<AudioParameterChoice> (ParameterID { "dir", 1 }, "Scroll direction",
